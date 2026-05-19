@@ -79,19 +79,45 @@ For each card you just extracted:
    ```
 3. Real-click via `mcp__Claude_in_Chrome__computer` `left_click` at `{x, y}` from step 2.
 4. Wait 5 seconds (extract via JS that begins with `await new Promise(r => setTimeout(r, 5000));`).
-5. Extract:
+5. Extract description **and salary** (LinkedIn list cards rarely show
+   pay, but the detail pane / JobPosting ld+json usually carries an
+   employer or estimated range — grab it while the pane is open):
    ```javascript
    const el = document.querySelector('.jobs-description__content');
-   JSON.stringify({ job_id: '<JOB_ID>', description: (el?.innerText ?? '').slice(0, 8000) });
+   // Salary: prefer JobPosting ld+json baseSalary, else the pane pay insight.
+   let salary = null;
+   try {
+     const ld = [...document.querySelectorAll('script[type="application/ld+json"]')]
+       .map(s => { try { return JSON.parse(s.innerText); } catch { return null; } })
+       .filter(Boolean).find(d => d['@type'] === 'JobPosting' && d.baseSalary);
+     const v = ld?.baseSalary?.value;
+     if (v && (v.minValue || v.value)) {
+       const lo = v.minValue ?? v.value, hi = v.maxValue ?? v.value;
+       salary = lo && hi && lo !== hi ? `$${lo} - $${hi}` : `$${lo || hi}`;
+     }
+   } catch {}
+   if (!salary) {
+     const pane = [...document.querySelectorAll('.job-details-jobs-unified-top-card__job-insight, .jobs-details__salary-main-rail-card, [class*="salary"]')]
+       .map(n => n.innerText || '').join(' ');
+     const m = pane.match(/\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?(?:\s*[-–]\s*\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?)?/);
+     salary = m ? m[0] : null;
+   }
+   JSON.stringify({ job_id: '<JOB_ID>', description: (el?.innerText ?? '').slice(0, 8000), salary });
    ```
 
-After collecting all descriptions across the 3 cities, store them in one batch:
+After collecting all descriptions across the 3 cities, store them in one batch
+(include the `salary` field from step 5 — pass `null` if none was found):
 ```bash
 cd "<YOUR_PROJECT_PATH>"
 node scripts/enrich-linkedin-descriptions.js << 'EOF'
-[{"job_id":"...","description":"..."}, ...]
+[{"job_id":"...","description":"...","salary":"$180K - $220K"}, ...]
 EOF
 ```
+
+The enricher stores the description, normalizes the salary, and also
+mines the JD body for salary (if none was passed) and years-of-experience
+via the shared parser — so enriched LinkedIn rows get the same salary/YOE
+chips as ATS rows. Output: `{ updated, skipped, salaryFilled, yoeFilled }`.
 
 **Limit:** only enrich jobs currently visible on the search page (~7 per city = ~21/run). Older jobs that fell out of the past-week filter cannot be re-enriched — accept this as a known limitation. Score them based on title/company alone.
 

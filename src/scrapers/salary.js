@@ -63,6 +63,28 @@ function num(raw, kFlag) {
 }
 
 /**
+/**
+ * Tolerant parser for a CALLER-SUPPLIED salary string (LinkedIn ld+json
+ * baseSalary, detail-pane pay insight). Unlike extractSalary() this is
+ * NOT scanning arbitrary prose, so it can safely accept plain integer
+ * amounts with no commas / K suffix ("$210000 - $250000/yr",
+ * "$210000", "210000-250000"). Routes through formatMoney() so the
+ * 30K–2M sanity band still rejects hourly/equity noise. Returns a clean
+ * "$210K – $250K" string or null.
+ */
+export function parseLooseSalary(raw) {
+  if (!raw) return null;
+  const s = String(raw).replace(/,/g, '');
+  const nums = [...s.matchAll(/\$?\s?(\d{2,7})\s?([kK])?/g)]
+    .map((m) => (m[2] ? parseFloat(m[1]) * 1000 : parseFloat(m[1])))
+    .filter((n) => Number.isFinite(n));
+  if (nums.length === 0) return null;
+  if (nums.length === 1) return formatMoney(nums[0], nums[0]);
+  // Use the smallest as min and largest as max (handles "min - max").
+  return formatMoney(Math.min(...nums), Math.max(...nums));
+}
+
+/**
  * Pull a salary range out of free JD text. Returns a clean string or null.
  * Only accepts numbers in a plausible annual-salary band so it doesn't
  * grab "$5 trial" or "$1B GDP" style noise from marketing copy.

@@ -158,18 +158,46 @@ JOBSEOF
    JSON.stringify({ x: r ? Math.round(r.x + r.width/2) : null, y: r ? Math.round(r.y + r.height/2) : null });
    ```
 2. Real click via `mcp__Claude_in_Chrome__computer { action: "left_click", coordinate: [x, y] }`.
-3. Wait + extract:
+3. Wait + extract description **and salary** (grab the pay range while
+   the detail pane is open — prefer JobPosting ld+json `baseSalary`,
+   else the pane's pay insight; LinkedIn list cards rarely show it):
    ```javascript
-   (async () => { await new Promise(r => setTimeout(r, 5000)); const el = document.querySelector('.jobs-description__content'); return JSON.stringify({ job_id: '<JOB_ID>', description: (el?.innerText ?? '').slice(0, 8000) }); })()
+   (async () => {
+     await new Promise(r => setTimeout(r, 5000));
+     const el = document.querySelector('.jobs-description__content');
+     let salary = null;
+     try {
+       const ld = [...document.querySelectorAll('script[type="application/ld+json"]')]
+         .map(s => { try { return JSON.parse(s.innerText); } catch { return null; } })
+         .filter(Boolean).find(d => d['@type'] === 'JobPosting' && d.baseSalary);
+       const v = ld?.baseSalary?.value;
+       if (v && (v.minValue || v.value)) {
+         const lo = v.minValue ?? v.value, hi = v.maxValue ?? v.value;
+         salary = lo && hi && lo !== hi ? `$${lo} - $${hi}` : `$${lo || hi}`;
+       }
+     } catch {}
+     if (!salary) {
+       const pane = [...document.querySelectorAll('.job-details-jobs-unified-top-card__job-insight, .jobs-details__salary-main-rail-card, [class*="salary"]')]
+         .map(n => n.innerText || '').join(' ');
+       const m = pane.match(/\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?(?:\s*[-–]\s*\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?)?/);
+       salary = m ? m[0] : null;
+     }
+     return JSON.stringify({ job_id: '<JOB_ID>', description: (el?.innerText ?? '').slice(0, 8000), salary });
+   })()
    ```
 
-After all 3 cities, batch-write:
+After all 3 cities, batch-write (include the `salary` from step 3 — pass
+`null` if none found):
 ```bash
 cd "<YOUR_PROJECT_PATH>"
 node scripts/enrich-linkedin-descriptions.js << 'EOF'
-[{"job_id":"...","description":"..."},...]
+[{"job_id":"...","description":"...","salary":"$180K - $220K"},...]
 EOF
 ```
+The enricher stores the description, normalizes the salary, and also
+mines the JD body for salary (if none passed) + years-of-experience via
+the shared parser, so enriched LinkedIn rows get salary/YOE chips like
+ATS rows. Output: `{ updated, skipped, salaryFilled, yoeFilled }`.
 
 **Limit:** only currently-visible jobs (~21/run total) get enriched. Older LinkedIn jobs that fell out of the past-week filter cannot be enriched and will keep scoring on title/company alone. This is a known constraint of LinkedIn's gating.
 
