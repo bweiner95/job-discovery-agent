@@ -175,6 +175,17 @@ status change to all sibling rows sharing the role key (guarded so a
 not-fit dismissal never clobbers an `applied` sibling), so a grouped card
 behaves as a single job.
 
+The three primary target metros are abbreviated for display by
+`abbrevLoc()` in the same file — New York/NYC → `NYC`, San
+Francisco / SF Bay Area → `SF`, Los Angeles (metro/county) → `LA` —
+preserving any work-mode suffix (`(Hybrid)`/`(On-site)`/`(Remote)`) and
+leaving other cities, `Remote`, and joined ` · ` lists intact. It is
+idempotent and applied at render, inside `collapseByRole()` (so
+variants like "San Francisco, CA" and "San Francisco Bay Area" dedupe
+to one `SF`), and on the `/api/jobs/:id` JD-panel response. Display
+only — the raw `jobs.location` value is never mutated, so scoring and
+geography matching still see the full string.
+
 ## Auto-archive of low-scored jobs
 
 After scoring, both skill files run an auto-archive query that moves any

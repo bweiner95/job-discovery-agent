@@ -58,6 +58,36 @@ function roleKey(company, title) {
   return n(company) + '|' + n(title);
 }
 
+// Abbreviate the three primary target metros (NYC / SF / LA) wherever
+// they appear in a location string, preserving any work-mode suffix
+// ("(Hybrid)", "(On-site)", "(Remote)") and leaving other cities,
+// "Remote", and joined " · " lists intact. Idempotent — safe to apply
+// more than once (e.g. demo data + collapsed data).
+function abbrevLoc(loc) {
+  if (!loc) return loc;
+  let s = String(loc);
+  const rules = [
+    [/Los Angeles Metropolitan Area/gi, 'LA'],
+    [/Los Angeles County(?:,?\s*(?:CA|California))?(?:,\s*United States)?/gi, 'LA'],
+    [/Los Angeles,?\s*(?:CA|California)(?:,\s*United States)?/gi, 'LA'],
+    [/Los Angeles/gi, 'LA'],
+    [/San Francisco Bay Area/gi, 'SF'],
+    [/SF Bay Area/gi, 'SF'],
+    [/San Francisco,?\s*(?:CA|California)(?:,\s*United States)?/gi, 'SF'],
+    [/San Francisco/gi, 'SF'],
+    [/New York City/gi, 'NYC'],
+    [/New York,?\s*(?:NY|New York)(?:,\s*United States)?/gi, 'NYC'],
+    [/New York/gi, 'NYC'],
+  ];
+  for (const [re, to] of rules) s = s.replace(re, to);
+  return s
+    .replace(/\b(NYC|SF|LA),\s*United States/g, '$1')
+    .replace(/\b(NYC|SF|LA)(?:\s*[·,]\s*\1\b)+/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+,/g, ',')
+    .trim();
+}
+
 // Collapse rows that are the same role at the same company into a single
 // card, merging their distinct locations. Rows are assumed pre-sorted so
 // the first occurrence is the best representative (highest score / newest).
@@ -70,7 +100,7 @@ function collapseByRole(rows) {
     }
     const g = groups.get(key);
     g.group_ids.push(r.id);
-    const loc = (r.location || '').trim();
+    const loc = abbrevLoc((r.location || '').trim());
     if (loc && !g._locs.some((l) => l.toLowerCase() === loc.toLowerCase())) {
       g._locs.push(loc);
     }
@@ -569,7 +599,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
     <div class="card-title">${esc(job.title || '')}</div>
     <div class="card-company">${esc(job.company || '')}${alsoOn.length ? ` <span style="font-weight:400;color:#9E9289">· also on ${alsoOn.map(s => sourceLabel(s)).join(', ')}</span>` : ''}</div>
     <div class="card-chips">
-      ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
+      ${job.location ? `<span class="chip chip-loc">${esc(abbrevLoc(job.location))}</span>` : ''}
       <span class="chip chip-src chip-${esc(src)}">${sourceLabel(src)}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
@@ -596,7 +626,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
     <div class="card-title">${esc(job.title || '')}</div>
     <div class="card-company">${esc(job.company || '')}</div>
     <div class="card-chips">
-      ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
+      ${job.location ? `<span class="chip chip-loc">${esc(abbrevLoc(job.location))}</span>` : ''}
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
     </div>
@@ -623,7 +653,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
     <div class="card-title">${esc(job.title || '')}</div>
     <div class="card-company">${esc(job.company || '')}</div>
     <div class="card-chips">
-      ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
+      ${job.location ? `<span class="chip chip-loc">${esc(abbrevLoc(job.location))}</span>` : ''}
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
@@ -1664,6 +1694,7 @@ const server = http.createServer((req, res) => {
       const aliases = db.prepare(`SELECT source, url, external_url FROM jobs WHERE duplicate_of = ?`).all(id);
       db.close();
       if (!row) { res.writeHead(404); res.end(); return; }
+      if (row.location) row.location = abbrevLoc(row.location);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ...row, aliases }));
     } catch {
