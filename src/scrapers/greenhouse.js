@@ -5,6 +5,8 @@
 // To add or remove companies, edit the COMPANIES array below.
 // Find a company's Greenhouse slug at: https://boards.greenhouse.io/{slug}
 
+import { fromGreenhouseRanges, extractSalary, extractYOE } from './salary.js';
+
 // Small generic fallback used only when src/candidate-profile.js doesn't
 // export GREENHOUSE_COMPANIES (e.g., before setup runs). Edit your own
 // list in src/candidate-profile.js, not here.
@@ -77,7 +79,7 @@ export async function fetchGreenhouseJobs(cutoffOrFirstRun) {
   for (const slug of COMPANIES) {
     try {
       const res = await fetch(
-        `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`,
+        `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true`,
         { headers: { Accept: 'application/json' } },
       );
       if (!res.ok) continue;
@@ -94,6 +96,15 @@ export async function fetchGreenhouseJobs(cutoffOrFirstRun) {
           if (updatedAt < cutoff) continue;
         }
 
+        const contentText = (job.content || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ')
+          .replace(/&#36;|&#x24;/g, '$').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+        const salary =
+          fromGreenhouseRanges(job.pay_input_ranges) ||
+          extractSalary(contentText) ||
+          null;
+
         jobs.push({
           source:      'greenhouse',
           job_id:      String(job.id),
@@ -101,7 +112,8 @@ export async function fetchGreenhouseJobs(cutoffOrFirstRun) {
           company:     companyName,
           location:    job.location?.name || '',
           url:         job.absolute_url   || '',
-          salary:      null,
+          salary,
+          years_experience: extractYOE(contentText) || null,
           description: job.content        || '',
           posted_at:   job.updated_at     || null,
         });

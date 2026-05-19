@@ -146,8 +146,8 @@ export function insertJob(job) {
   const db = getDb();
   try {
     db.prepare(`
-      INSERT INTO jobs (source, job_id, title, company, location, url, external_url, salary, description, posted_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO jobs (source, job_id, title, company, location, url, external_url, salary, description, posted_at, years_experience)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       job.source,
       job.job_id,
@@ -159,6 +159,7 @@ export function insertJob(job) {
       job.salary       || null,
       (job.description || '').slice(0, 4000),
       job.posted_at    || null,
+      job.years_experience || null,
     );
     return true;
   } catch (err) {

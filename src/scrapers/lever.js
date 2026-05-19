@@ -5,6 +5,8 @@
 // The slug is usually the company's lowercase name as it appears in their Lever URL:
 // https://jobs.lever.co/{slug}
 
+import { formatMoney, extractSalary, extractYOE } from './salary.js';
+
 // Small generic fallback used only when src/candidate-profile.js doesn't
 // export LEVER_COMPANIES (e.g., before setup runs). Edit your own list
 // in src/candidate-profile.js, not here.
@@ -98,7 +100,19 @@ export async function fetchLeverJobs(cutoffOrFirstRun) {
           company:     job.company               || slug,
           location:    job.categories?.location  || '',
           url:         job.hostedUrl || job.applyUrl || '',
-          salary:      null,
+          salary:
+            (job.salaryRange &&
+              formatMoney(job.salaryRange.min, job.salaryRange.max,
+                job.salaryRange.currency || 'USD')) ||
+            extractSalary(
+              [job.descriptionPlain, job.additionalPlain,
+                job.descriptionBody, job.description].filter(Boolean).join(' '),
+            ) ||
+            null,
+          years_experience: extractYOE(
+            [job.descriptionPlain, job.additionalPlain,
+              job.descriptionBody, job.description].filter(Boolean).join(' '),
+          ) || null,
           description: job.descriptionBody || job.description || '',
           posted_at:   job.createdAt
             ? new Date(job.createdAt).toISOString()

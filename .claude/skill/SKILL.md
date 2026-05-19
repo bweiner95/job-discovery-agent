@@ -191,6 +191,18 @@ The processor parses listings, resolves Substack redirects to real ATS URLs, and
 
 Skip silently if no new editions are found.
 
+### Step 2.6 — Backfill salary + years-of-experience
+
+```bash
+cd "<YOUR_PROJECT_PATH>" && node scripts/backfill-salary.js
+```
+
+Re-fetches the Greenhouse/Ashby/Lever boards and fills `salary` and
+`years_experience` for any row still missing them (matched by `source` +
+`job_id`, so `applied`/`not_fit` statuses are preserved). New scrapes
+populate these inline; this only catches older rows or ranges published
+after first capture. Idempotent and fast — run every time.
+
 ### Step 3 — Score new jobs natively
 
 Read `src/candidate-profile.js`. **First, query recent user feedback on jobs they marked "not a fit"** so you can use it as context when scoring:

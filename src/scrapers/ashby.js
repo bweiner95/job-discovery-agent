@@ -4,6 +4,8 @@
 //
 // To add or remove companies, edit the COMPANIES array below.
 
+import { fromAshbyCompensation, extractSalary, extractYOE } from './salary.js';
+
 // Small generic fallback used only when src/candidate-profile.js doesn't
 // export ASHBY_COMPANIES (e.g., before setup runs). Edit your own list
 // in src/candidate-profile.js, not here.
@@ -90,7 +92,7 @@ export async function fetchAshbyJobs(cutoffOrFirstRun) {
   for (const slug of COMPANIES) {
     try {
       const res = await fetch(
-        `https://api.ashbyhq.com/posting-api/job-board/${slug}`,
+        `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`,
         { headers: { Accept: 'application/json' } },
       );
       if (!res.ok) continue;
@@ -129,7 +131,10 @@ export async function fetchAshbyJobs(cutoffOrFirstRun) {
           location:    locParts.join(' · ') || '',
           url:         job.jobUrl         || '',
           external_url: job.applyUrl     || null,
-          salary:      null,
+          salary:      fromAshbyCompensation(job.compensation) ||
+                       extractSalary(job.descriptionPlain || stripHtml(job.descriptionHtml)) ||
+                       null,
+          years_experience: extractYOE(job.descriptionPlain || stripHtml(job.descriptionHtml)) || null,
           description: (job.descriptionPlain || stripHtml(job.descriptionHtml) || '').slice(0, 4000),
           posted_at:   job.publishedAt   || null,
         });

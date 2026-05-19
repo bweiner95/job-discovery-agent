@@ -142,6 +142,39 @@ If a user hand-edits `candidate-profile.js` from the example without
 running the wizard, the example template includes a working version
 defaulted to ~8 years with a comment to re-anchor.
 
+## Salary + years-of-experience extraction
+
+Scrapers parse a pay range and a stated YOE minimum out of each posting and
+store them in `jobs.salary` / `jobs.years_experience`, surfaced as chips on
+the dashboard cards. Logic lives in `src/scrapers/salary.js`:
+
+- **Greenhouse**: requests `&pay_transparency=true` → structured
+  `pay_input_ranges`; falls back to a regex over the JD body.
+- **Ashby**: requests `?includeCompensation=true` → structured
+  `compensation.scrapeableCompensationSalarySummary`; regex fallback.
+- **Lever**: optional `salaryRange` field + regex fallback.
+- **YOE**: `extractYOE()` regex over the JD body (all ATS sources).
+- LinkedIn/Newsletters carry no usable JD text → no salary/YOE (inherent
+  source limitation, not a bug).
+
+New scrapes populate these inline. For rows captured before this existed
+(or postings that published a range later), run
+`node scripts/backfill-salary.js` — re-fetches the boards and fills only
+missing fields, matched by `source` + `job_id` so statuses are preserved.
+Both skill files run this as Step 2.6 every agent run; also fine to run
+manually like `verify-slugs` (monthly-ish).
+
+## Multi-location card grouping
+
+The dashboard collapses rows that are the same role at the same company
+(normalized `company` + `title`, ignoring location/source) into one card,
+merging their distinct locations into the location chip (`A · B · C`).
+Implemented by `collapseByRole()` in `scripts/serve-dashboard.js`, applied
+to Open Roles / Applied / Not-a-Fit. `updateJobStatus()` expands any
+status change to all sibling rows sharing the role key (guarded so a
+not-fit dismissal never clobbers an `applied` sibling), so a grouped card
+behaves as a single job.
+
 ## Auto-archive of low-scored jobs
 
 After scoring, both skill files run an auto-archive query that moves any

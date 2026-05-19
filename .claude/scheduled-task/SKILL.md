@@ -124,6 +124,19 @@ The processor parses the listings, resolves each Substack redirect to the real A
 
 If the search returns nothing newer than the most recent edition already in the DB, skip this step silently.
 
+### Step 2.6 — Backfill salary + years-of-experience
+
+```bash
+cd "<YOUR_PROJECT_PATH>" && node scripts/backfill-salary.js
+```
+
+Re-fetches the Greenhouse/Ashby/Lever boards and fills the `salary` and
+`years_experience` columns for any row still missing them (matched by
+`source` + `job_id`, so `applied`/`not_fit` statuses are preserved). New
+scrapes already populate these inline; this pass only catches older rows
+or postings that published a range after first capture. Output reports
+per-source coverage. Fast and idempotent — safe to run every time.
+
 ### Step 3 — Score new jobs
 
 Read `src/candidate-profile.js`. **Before scoring, query recent user feedback on jobs they marked "not a fit"** so you can incorporate it into your scoring decisions:

@@ -48,6 +48,45 @@ function openPipelineDb() {
   try { return new DatabaseSync(PIPELINE_DB_PATH); } catch { return null; }
 }
 
+// Normalized grouping key — same role at the same company regardless of
+// location/source. Used to collapse multi-location postings into one card.
+function roleKey(company, title) {
+  const n = (s) => (s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return n(company) + '|' + n(title);
+}
+
+// Collapse rows that are the same role at the same company into a single
+// card, merging their distinct locations. Rows are assumed pre-sorted so
+// the first occurrence is the best representative (highest score / newest).
+function collapseByRole(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = roleKey(r.company, r.title);
+    if (!groups.has(key)) {
+      groups.set(key, { ...r, _locs: [], group_ids: [] });
+    }
+    const g = groups.get(key);
+    g.group_ids.push(r.id);
+    const loc = (r.location || '').trim();
+    if (loc && !g._locs.some((l) => l.toLowerCase() === loc.toLowerCase())) {
+      g._locs.push(loc);
+    }
+    // Backfill missing fields from any sibling so the card stays rich.
+    if (!g.salary && r.salary) g.salary = r.salary;
+    if (!g.years_experience && r.years_experience) g.years_experience = r.years_experience;
+    if (!g.score_reason && r.score_reason) g.score_reason = r.score_reason;
+  }
+  return [...groups.values()].map((g) => {
+    g.location = g._locs.join(' · ');
+    g.group_count = g.group_ids.length;
+    delete g._locs;
+    return g;
+  });
+}
+
 function getJobs() {
   const db = openJobsDb();
   if (!db) return [];
@@ -71,7 +110,7 @@ function getJobs() {
       for (const r of rows) r.also_on = sourceMap[r.id] || [];
     }
     db.close();
-    return rows;
+    return collapseByRole(rows);
   } catch { return []; }
 }
 
@@ -81,7 +120,7 @@ function getNotFitJobs() {
   try {
     const rows = db.prepare(`SELECT * FROM jobs WHERE status = 'not_fit' AND duplicate_of IS NULL ORDER BY created_at DESC`).all();
     db.close();
-    return rows;
+    return collapseByRole(rows);
   } catch { return []; }
 }
 
@@ -91,7 +130,7 @@ function getAppliedJobs() {
   try {
     const rows = db.prepare(`SELECT * FROM jobs WHERE status = 'applied' AND duplicate_of IS NULL ORDER BY score DESC NULLS LAST, created_at DESC`).all();
     db.close();
-    return rows;
+    return collapseByRole(rows);
   } catch { return []; }
 }
 
@@ -306,17 +345,17 @@ function getDemoData() {
   const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 19).replace('T', ' ');
 
   const jobs = [
-    { id: 1001, source: 'ashby',      job_id: 'demo-1',  title: 'Director, Strategy & Operations', company: 'Notion',     location: 'San Francisco, CA · New York, NY · Remote', score: 9, score_reason: "Top consumer-adjacent productivity brand, Director title at right level, multi-city US with remote option. S&O role with cross-functional scope. Near-perfect fit.", salary: '$280K/yr', url: 'https://example.com', external_url: 'https://example.com', created_at: daysAgo(0), status: 'active', also_on: [] },
+    { id: 1001, source: 'ashby',      job_id: 'demo-1',  title: 'Director, Strategy & Operations', company: 'Notion',     location: 'San Francisco, CA · New York, NY · Remote', score: 9, score_reason: "Top consumer-adjacent productivity brand, Director title at right level, multi-city US with remote option. S&O role with cross-functional scope. Near-perfect fit.", salary: '$280K/yr', years_experience: '8+ yrs', url: 'https://example.com', external_url: 'https://example.com', created_at: daysAgo(0), status: 'active', also_on: [] },
     { id: 1002, source: 'linkedin',   job_id: 'demo-2',  title: 'Head of Growth',                  company: 'Replit',     location: 'San Francisco, CA (Hybrid)', score: 9, score_reason: "Replit is high-growth consumer dev tool. Head of Growth title fits target list, SF hybrid. Strong brand and category leader.", salary: '$260K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(0), status: 'active', also_on: ['ashby'] },
-    { id: 1003, source: 'greenhouse', job_id: 'demo-3',  title: 'Senior Director, Strategy & Growth Initiatives', company: 'Chime', location: 'San Francisco, CA', score: 9, score_reason: "Consumer fintech, Senior Director at right level for ~8y experience. Exact target function. SF on-site is acceptable.", salary: '$295K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(1), status: 'active', also_on: [] },
+    { id: 1003, source: 'greenhouse', job_id: 'demo-3',  title: 'Senior Director, Strategy & Growth Initiatives', company: 'Chime', location: 'San Francisco, CA', score: 9, score_reason: "Consumer fintech, Senior Director at right level for ~8y experience. Exact target function. SF on-site is acceptable.", salary: '$295K/yr', years_experience: '10+ yrs', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(1), status: 'active', also_on: [] },
     { id: 1004, source: 'linkedin',   job_id: 'demo-4',  title: 'Head of C2C Activation, North America', company: 'eBay',    location: 'San Jose, CA (Hybrid)', score: 8, score_reason: "Top consumer marketplace, Head title, C2C marketplace growth scope. Bay Area Hybrid is workable.", salary: null,        url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(1), status: 'active', also_on: [] },
-    { id: 1005, source: 'ashby',      job_id: 'demo-5',  title: 'Chief of Staff to CEO',           company: 'Linear',     location: 'Remote', score: 8, score_reason: "Linear is best-in-class dev tool, CoS to CEO at growth-stage, remote-friendly. Right level, strong brand, growth-strategy work.", salary: '$245K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(2), status: 'active', also_on: ['alirohde'] },
+    { id: 1005, source: 'ashby',      job_id: 'demo-5',  title: 'Chief of Staff to CEO',           company: 'Linear',     location: 'Remote', score: 8, score_reason: "Linear is best-in-class dev tool, CoS to CEO at growth-stage, remote-friendly. Right level, strong brand, growth-strategy work.", salary: '$245K/yr', years_experience: '6–9 yrs', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(2), status: 'active', also_on: ['alirohde'] },
     { id: 1006, source: 'linkedin',   job_id: 'demo-6',  title: 'Director, New Verticals Strategy & Operations', company: 'DoorDash', location: 'New York, NY (Hybrid)', score: 8, score_reason: "DoorDash is top consumer delivery, Director title at right level, NYC hybrid, S&O scope. Strong fit.", salary: null,         url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(2), status: 'active', also_on: [] },
-    { id: 1007, source: 'greenhouse', job_id: 'demo-7',  title: 'Strategy & Operations Lead',     company: 'Discord',     location: 'New York, NY', score: 8, score_reason: "Discord is top consumer social, Lead title (Director-equivalent at consumer co with title compression), NYC.", salary: '$235K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(3), status: 'active', also_on: [] },
+    { id: 1007, source: 'greenhouse', job_id: 'demo-7',  title: 'Strategy & Operations Lead',     company: 'Discord',     location: 'New York, NY', score: 8, score_reason: "Discord is top consumer social, Lead title (Director-equivalent at consumer co with title compression), NYC.", salary: '$235K/yr', years_experience: '7+ yrs', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(3), status: 'active', also_on: [] },
     { id: 1008, source: 'lever',      job_id: 'demo-8',  title: 'Director of Product Growth',     company: 'Spotify',     location: 'New York, NY', score: 8, score_reason: "Spotify is iconic consumer brand. Director of Product Growth fits target function. NYC. Strong consumer subscription growth context.", salary: '$270K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(3), status: 'active', also_on: [] },
     { id: 1009, source: 'alirohde',   job_id: 'demo-9',  title: 'Business Operations & Strategy Manager', company: 'Figma', location: 'San Francisco, CA (Hybrid)', score: 7, score_reason: "Figma is leading design tool with consumer-adjacent brand recognition. BizOps & Strategy at SF hybrid, Manager title fine for level.", salary: null,        url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(4), status: 'active', also_on: [] },
     { id: 1010, source: 'linkedin',   job_id: 'demo-10', title: 'Director, Strategic Initiatives, Digital Gaming', company: 'Mattel', location: 'El Segundo, CA', score: 7, score_reason: "Mattel is iconic consumer brand (toys/gaming/Barbie momentum), Director title, $195K listed (at floor). LA-acceptable on-site.", salary: '$195K', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(4), status: 'active', also_on: [] },
-    { id: 1011, source: 'ashby',      job_id: 'demo-11', title: 'Senior Manager, Business Operations',    company: 'Whatnot',   location: 'Los Angeles, CA · New York, NY · Remote', score: 7, score_reason: "Whatnot is top consumer livestream marketplace, multi-city US. Sr Manager fits level. Active S&O hiring at growth-stage.", salary: '$210K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(5), status: 'active', also_on: ['linkedin'] },
+    { id: 1011, source: 'ashby',      job_id: 'demo-11', title: 'Senior Manager, Business Operations',    company: 'Whatnot',   location: 'Los Angeles, CA · New York, NY · Remote', score: 7, score_reason: "Whatnot is top consumer livestream marketplace, multi-city US. Sr Manager fits level. Active S&O hiring at growth-stage.", salary: '$210K/yr', years_experience: '5+ yrs', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(5), status: 'active', also_on: ['linkedin'] },
     { id: 1012, source: 'linkedin',   job_id: 'demo-12', title: 'Manager, AV Strategy & Business Operations', company: 'Lyft',  location: 'San Francisco, CA (Hybrid)', score: 7, score_reason: "Lyft is consumer mobility brand, SF, AV is a strategic bet area. Manager title fine for ~8y if YOE/salary align.", salary: null,         url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(5), status: 'active', also_on: [] },
     { id: 1013, source: 'greenhouse', job_id: 'demo-13', title: 'Director, Strategy & Operations',         company: 'Pinterest', location: 'New York, NY (Hybrid)', score: 7, score_reason: "Pinterest is consumer social discovery, Director title, NYC hybrid. Right industry + level.", salary: null,         url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(6), status: 'active', also_on: [] },
     { id: 1014, source: 'alirohde',   job_id: 'demo-14', title: 'Chief of Staff',                  company: 'Cash App',     location: 'San Francisco, CA (Hybrid)', score: 7, score_reason: "Cash App (Block) is top consumer fintech, CoS title fits target, SF hybrid. Brand recognition + scale.", salary: null,         url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(6), status: 'active', also_on: [] },
@@ -326,7 +365,7 @@ function getDemoData() {
   const appliedJobs = [
     { id: 2001, source: 'linkedin',   job_id: 'demo-a1', title: 'Director of Growth',              company: 'Webflow',    location: 'New York, NY (Hybrid)', score: 8, score_reason: "Strong fit.", salary: null, url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(8),  status: 'applied' },
     { id: 2002, source: 'ashby',      job_id: 'demo-a2', title: 'Strategy & Operations Lead',      company: 'Vercel',      location: 'San Francisco (Remote)', score: 8, score_reason: "Lead-level fit at consumer-adjacent dev tools.", salary: null, url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(10), status: 'applied' },
-    { id: 2003, source: 'greenhouse', job_id: 'demo-a3', title: 'Senior Manager, Business Operations', company: 'Robinhood', location: 'New York, NY', score: 8, score_reason: "Consumer fintech + NYC + Sr Manager = strong.", salary: '$220K/yr', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(12), status: 'applied' },
+    { id: 2003, source: 'greenhouse', job_id: 'demo-a3', title: 'Senior Manager, Business Operations', company: 'Robinhood', location: 'New York, NY', score: 8, score_reason: "Consumer fintech + NYC + Sr Manager = strong.", salary: '$220K/yr', years_experience: '8+ yrs', url: 'https://example.com/apply', external_url: 'https://example.com/apply', created_at: daysAgo(12), status: 'applied' },
   ];
 
   const notFitJobs = [
@@ -364,13 +403,31 @@ function updateJobStatus(id, status, reason = null) {
   const db = openJobsDb();
   if (!db) return false;
   try {
+    // A card may represent several rows (same role, multiple locations).
+    // Apply the status change to every sibling sharing the role key so the
+    // grouped card behaves as one job.
+    const target = db.prepare(`SELECT company, title, status FROM jobs WHERE id = ?`).get(id);
+    let ids = [id];
+    if (target) {
+      const key = roleKey(target.company, target.title);
+      const candidates = db.prepare(
+        `SELECT id, company, title, status FROM jobs WHERE duplicate_of IS NULL`,
+      ).all();
+      ids = candidates
+        .filter((r) => roleKey(r.company, r.title) === key)
+        // Don't clobber an 'applied' sibling when dismissing as not-fit.
+        .filter((r) => !(status === 'not_fit' && r.status === 'applied'))
+        .map((r) => r.id);
+      if (!ids.includes(id)) ids.push(id);
+    }
+    const ph = ids.map(() => '?').join(',');
     if (status === 'not_fit' && reason) {
-      db.prepare(`UPDATE jobs SET status = ?, not_fit_reason = ? WHERE id = ?`).run(status, reason, id);
+      db.prepare(`UPDATE jobs SET status = ?, not_fit_reason = ? WHERE id IN (${ph})`).run(status, reason, ...ids);
     } else if (status !== 'not_fit') {
       // Clear reason when restoring/applying
-      db.prepare(`UPDATE jobs SET status = ?, not_fit_reason = NULL WHERE id = ?`).run(status, id);
+      db.prepare(`UPDATE jobs SET status = ?, not_fit_reason = NULL WHERE id IN (${ph})`).run(status, ...ids);
     } else {
-      db.prepare(`UPDATE jobs SET status = ? WHERE id = ?`).run(status, id);
+      db.prepare(`UPDATE jobs SET status = ? WHERE id IN (${ph})`).run(status, ...ids);
     }
     db.close();
     return true;
@@ -515,6 +572,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
       <span class="chip chip-src chip-${esc(src)}">${sourceLabel(src)}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
+      ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
     </div>
     ${rationale ? `<div class="card-snippet">${esc(rationale)}</div>` : ''}
     <div class="card-footer">
@@ -540,6 +598,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
     <div class="card-chips">
       ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
+      ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
     </div>
     ${job.not_fit_reason ? `<div class="card-snippet" style="font-style:italic">"${esc(job.not_fit_reason)}"</div>` : ''}
     <div class="card-footer">
@@ -567,6 +626,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       ${job.location ? `<span class="chip chip-loc">${esc(job.location)}</span>` : ''}
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
+      ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
     </div>
     <div class="card-footer">
       <span class="card-date">${fmtDate(job.created_at)}</span>
@@ -684,6 +744,7 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 .chip{padding:3px 8px;border-radius:20px;font-size:11px;font-weight:500}
 .chip-loc{background:#EFEAE4;color:#6B6B6B}
 .chip-salary{background:rgba(111,143,128,.15);color:#3F5F54}
+.chip-yoe{background:rgba(120,110,160,.15);color:#574F73}
 .chip-src{background:#EFEAE4;color:#6B6B6B}
 .chip-linkedin{background:#EAF0F7;color:#1a5276}
 .chip-greenhouse{background:#E8F2ED;color:#2e6b35}
@@ -1232,6 +1293,7 @@ async function openJdPanel(ev, id) {
     if (job.location) meta.push('<span class="chip chip-loc">' + escapeHtml(job.location) + '</span>');
     if (job.source)   meta.push('<span class="chip chip-src chip-' + job.source + '">' + (SOURCE_LABELS[job.source] || job.source) + '</span>');
     if (job.salary)   meta.push('<span class="chip chip-salary">' + escapeHtml(job.salary) + '</span>');
+    if (job.years_experience) meta.push('<span class="chip chip-yoe">' + escapeHtml(job.years_experience) + '</span>');
     document.getElementById('jd-meta').innerHTML = meta.join('');
 
     if (job.aliases && job.aliases.length) {
