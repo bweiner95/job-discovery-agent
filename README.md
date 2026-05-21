@@ -122,6 +122,8 @@ The dashboard at `http://localhost:3033` shows discovered jobs sorted by score a
 | `×` (Not a Fit) | Opens a modal asking why; reason is fed back into Claude on the next scoring run so similar roles score lower |
 | `View on …` | Direct link to the ATS or company careers page |
 
+Each card shows chips for **location** (NYC / SF / LA abbreviated; other cities passed through), **source**, **salary** (parsed from the JD or structured ATS field), and **YOE** (parsed minimum, e.g. `8+ yrs`). The same role at the same company across multiple locations collapses into one card with the locations joined into the chip (`NYC (On-site) · LA (On-site)`).
+
 **Demo mode**: visit `http://localhost:3033/?demo=true` to see the dashboard populated with sanitized sample data (well-known companies like Notion / Linear / Discord) — useful for screenshots or sharing without exposing your real pipeline. Reload without the flag to return to your data.
 
 ### Application pipeline tracking
@@ -138,29 +140,53 @@ Application status persists in `pipeline.db` and is rendered in the Pipeline tab
 
 ### Add companies to scrape
 
-**Greenhouse** — add slugs to `src/scrapers/greenhouse.js`:
-```js
-const COMPANIES = [
-  'discord', 'airbnb', 'your-company-here',
-];
-```
-Find a company's slug at `https://boards.greenhouse.io/{slug}`.
+All company lists live in `src/candidate-profile.js` (gitignored) — the
+scrapers read them at runtime. Edit the relevant array:
 
-**Lever** — add slugs to `src/scrapers/lever.js`:
 ```js
-const COMPANIES = [
-  'spotify', 'duolingo', 'your-company-here',
-];
+export const GREENHOUSE_COMPANIES = ['discord', 'airbnb', /* … */];
+export const LEVER_COMPANIES      = ['spotify', 'duolingo', /* … */];
+export const ASHBY_COMPANIES      = ['whatnot', 'openai', 'replit', /* … */];
 ```
-Find a company's slug at `https://jobs.lever.co/{slug}`.
 
-**Ashby** — add slugs to `src/scrapers/ashby.js`:
+Find slugs at `https://boards.greenhouse.io/{slug}` / `https://jobs.lever.co/{slug}` / `https://jobs.ashbyhq.com/{slug}`.
+
+ATS companies move between providers and rename — run
+`node scripts/verify-slugs.js` periodically to see what's dead and
+`node scripts/verify-slugs.js --dead` to get a prune list.
+
+### Filter out off-target job titles
+
+In `candidate-profile.js`, add substrings to `ROLE_EXCLUSIONS` to block
+specific functions (case-insensitive substring match, merged with the
+scrapers' generic baseline of engineer / designer / recruiter / etc.):
+
 ```js
-const COMPANIES = [
-  'whatnot', 'openai', 'replit', 'your-company-here',
+export const ROLE_EXCLUSIONS = [
+  'product manager',  // blocks Sr PM, Staff PM, Technical PM — spares "Product Operations" / "Product Strategy"
+  'marketing',
 ];
 ```
-Find a company's slug at `https://jobs.ashbyhq.com/{slug}`.
+
+### Hide roles whose YOE requirement is too high
+
+In `candidate-profile.js`, set `MAX_YOE_FLOOR` to the highest stated
+minimum YOE you'd still apply to. The auto-archive pass parses each
+posting's YOE (e.g. `"12+ yrs"`, `"8–15 yrs"`) and moves anything
+stricter to Not-a-Fit. Reasonable default: your YOE + 2. Set to `null`
+to skip:
+
+```js
+export const MAX_YOE_FLOOR = 10;
+```
+
+### Refresh salary + YOE on existing rows
+
+Salary and YOE are parsed at scrape time, but rows captured before that
+parsing existed (or postings that published a range later) can be filled
+in with `node scripts/backfill-salary.js` — refetches the boards and
+fills only missing fields, status-preserving. Both skill files run this
+as Step 2.6 every agent run; also fine to invoke manually.
 
 ### Change your search titles or cities
 

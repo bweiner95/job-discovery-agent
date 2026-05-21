@@ -130,6 +130,37 @@ JD requirements significantly above your YOE get auto-deprioritized — a "12+ y
 listing won't waste a slot in your triage view if you have 6 years.
 ```
 
+**2h. Maximum YOE you'd actually apply to**
+```
+What's the highest YOE requirement you'd still apply to? (default: your YOE + 2)
+
+The agent parses each posting's stated minimum ("8+ yrs", "12+ yrs", "5–10 yrs") and
+auto-archives anything stricter than this number. So if you're at 8 and set this to 10,
+a "10+ yrs" role stays on the board but a "12+ yrs" one gets hidden in Not-a-Fit.
+
+Set to "skip" if you don't want any YOE filtering.
+```
+Capture this as `MAX_YOE_FLOOR` (a number, or `null` to skip). Default to YOE + 2 if the user just hits enter.
+
+**2i. Off-target functions to filter out**
+```
+Any job functions that should NEVER surface, even if the company is a great fit?
+
+The scrapers already filter the generic baseline (engineer, designer, recruiter, junior
+analyst). Add any title substrings specific to your situation — case-insensitive
+substring match.
+
+Examples:
+  "product manager"  → blocks Senior PM, Staff PM, Technical PM (but keeps "Product
+                       Operations" and "Product Strategy" since neither contains the
+                       exact substring "product manager")
+  "marketing"        → blocks anything with "marketing" in the title
+  "consultant"       → blocks consulting roles
+
+Leave blank if none.
+```
+Capture this as `ROLE_EXCLUSIONS` (an array of lowercase strings, or `[]`).
+
 ---
 
 ## Step 3 — Write candidate-profile.js
@@ -152,6 +183,10 @@ Using the resume and all answers from Step 2, generate a rich, specific profile.
   Titles should be joined with `+OR+`. The `f_TPR=r604800` is the past-week filter — keep it.
 
 - **`GREENHOUSE_COMPANIES`, `LEVER_COMPANIES`, `ASHBY_COMPANIES`**: From the user's industries answer in Step 2e, suggest 20–60 company slugs per ATS that match their target industries. Use only well-known companies that actually use each ATS. The user can edit later. Verify slugs exist at `boards.greenhouse.io/{slug}` / `jobs.lever.co/{slug}` / `jobs.ashbyhq.com/{slug}` — but don't actually network-check during setup, just use known-good slugs you're confident in.
+
+- **`MAX_YOE_FLOOR`**: The number from Step 2h (or `null` if the user said "skip"). The skill files' auto-archive pass reads this — anything stricter than this gets hidden in Not-a-Fit.
+
+- **`ROLE_EXCLUSIONS`**: The array from Step 2i (or `[]`). The ATS scrapers merge these with their generic baseline (engineer / designer / recruiter / junior-analyst) at scrape time.
 
 The scrapers and skill files read these arrays at runtime — no need to edit code or markdown elsewhere.
 
