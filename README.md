@@ -172,10 +172,12 @@ It regenerates LinkedIn search URLs and location filters from your updated answe
 
 ### Change the scoring model
 
-In `src/scorer.js`:
+In `src/scorer.js`. Default is `claude-sonnet-4-7` (latest Sonnet —
+the best balance of cost/speed/quality for structured scoring). Swap
+for a different tier if you want:
 ```js
-model: 'claude-opus-4-5',   // most nuanced, slower
-model: 'claude-haiku-4-5',  // fastest, cheapest
+model: 'claude-opus-4-7',   // most nuanced, slower, more expensive
+model: 'claude-haiku-4-6',  // fastest, cheapest, less nuance
 ```
 
 ### Change the cron schedule
