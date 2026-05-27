@@ -279,12 +279,16 @@ function computeAnalytics(rawApplications) {
 
   for (const a of applications) {
     if (a.current_status === 'rejection') rejections++;
-    // Apps in current_status >= stage X count for stage X (cumulative funnel)
-    const idx = STAGES.indexOf(a.current_status);
+    // Use max_stage_reached (highest funnel stage this app ever hit) so
+    // rejections don't shrink advanced-stage counts. Falls back to
+    // current_status for legacy rows or rows that never had a stage
+    // beyond rejection ⇒ credit 'applied' at minimum.
+    const funnelStage = a.max_stage_reached
+      || (a.current_status === 'rejection' ? 'applied' : a.current_status);
+    const idx = STAGES.indexOf(funnelStage);
     if (idx >= 0) {
       for (let i = 0; i <= idx; i++) counts[STAGES[i]]++;
     } else if (a.current_status === 'rejection') {
-      // Rejected apps still passed through "applied"
       counts['applied']++;
     }
   }

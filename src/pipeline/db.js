@@ -33,6 +33,16 @@ function initSchema(db) {
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    -- max_stage_reached tracks the furthest stage an application ever
+    -- reached, separate from current_status. Without this, the funnel
+    -- "loses" credit when an app moves to rejection — e.g. an app that
+    -- reached interview_follow_up before being rejected would only
+    -- count as "applied" in the funnel, making the funnel shrink at
+    -- advanced stages when rejections come in. Idempotent — silently
+    -- noop if the column already exists.
+  `);
+  try { db.exec(`ALTER TABLE applications ADD COLUMN max_stage_reached TEXT`); } catch { /* column exists */ }
+
     CREATE TABLE IF NOT EXISTS email_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       application_id INTEGER REFERENCES applications(id),
@@ -115,26 +125,11 @@ export function upsertApplication(data) {
   const db = getDb();
   const existing = getApplication(data.gmail_thread_id);
 
-  if (!existing) {
-    const result = db.prepare(`
-      INSERT INTO applications
-        (gmail_thread_id, company, role, date_applied, current_status,
-         last_activity_date, next_step, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      data.gmail_thread_id,
-      data.company,
-      data.role ?? null,
-      data.date_applied ?? null,
-      data.current_status ?? 'applied',
-      data.last_activity_date ?? null,
-      data.next_step ?? null,
-      data.notes ?? null
-    );
-    return { id: result.lastInsertRowid, isNew: true };
-  }
-
-  // Merge: only update fields that represent progression or new info
+  // Status priority — shared between current-status merge and
+  // max_stage_reached bumping. 'rejection' shares priority with offer
+  // for purposes of bumping current_status (terminal state), but it is
+  // deliberately EXCLUDED from max_stage_reached because reaching
+  // rejection isn't itself a funnel milestone.
   const statusPriority = {
     applied: 0,
     application_submitted: 0,
@@ -148,11 +143,48 @@ export function upsertApplication(data) {
     unknown: -1,
   };
 
+  // The new app's funnel-progress stage (ignore rejection — it doesn't
+  // contribute to "highest stage reached").
+  function funnelStage(s) { return s === 'rejection' ? null : s; }
+  function bumpMax(prevMax, candidate) {
+    const c = funnelStage(candidate);
+    if (!c) return prevMax;
+    const pp = statusPriority[prevMax] ?? -1;
+    const cp = statusPriority[c] ?? -1;
+    return cp > pp ? c : prevMax;
+  }
+
+  if (!existing) {
+    const initialMax = funnelStage(data.current_status ?? 'applied') ?? 'applied';
+    const result = db.prepare(`
+      INSERT INTO applications
+        (gmail_thread_id, company, role, date_applied, current_status,
+         last_activity_date, next_step, notes, max_stage_reached)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      data.gmail_thread_id,
+      data.company,
+      data.role ?? null,
+      data.date_applied ?? null,
+      data.current_status ?? 'applied',
+      data.last_activity_date ?? null,
+      data.next_step ?? null,
+      data.notes ?? null,
+      initialMax
+    );
+    return { id: result.lastInsertRowid, isNew: true };
+  }
+
   const existingPriority = statusPriority[existing.current_status] ?? 0;
   const newPriority = statusPriority[data.current_status] ?? 0;
   const updatedStatus = newPriority > existingPriority
     ? data.current_status
     : existing.current_status;
+
+  // Bump max_stage_reached if the incoming or merged status is further
+  // along the funnel than what we've seen before.
+  const prevMax = existing.max_stage_reached || funnelStage(existing.current_status) || 'applied';
+  const newMax = bumpMax(bumpMax(prevMax, data.current_status), updatedStatus);
 
   db.prepare(`
     UPDATE applications SET
@@ -163,6 +195,7 @@ export function upsertApplication(data) {
       last_activity_date = COALESCE(?, last_activity_date),
       next_step = COALESCE(?, next_step),
       notes = COALESCE(?, notes),
+      max_stage_reached = ?,
       updated_at = datetime('now')
     WHERE gmail_thread_id = ?
   `).run(
@@ -173,6 +206,7 @@ export function upsertApplication(data) {
     data.last_activity_date ?? null,
     data.next_step ?? null,
     data.notes ?? null,
+    newMax,
     data.gmail_thread_id
   );
 
