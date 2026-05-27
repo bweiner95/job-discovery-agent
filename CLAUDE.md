@@ -95,6 +95,25 @@ The check is implemented in `scripts/check-updates.js` and called as the
 first step of `runAgent()` in `src/index.js`. Failures (offline, GitHub
 rate-limit, etc.) are tolerated silently.
 
+## Personalization knobs in `candidate-profile.js`
+
+Everything specific to a single user's background or preferences lives
+in `src/candidate-profile.js` (gitignored). The shared code reads these
+exports at runtime — none of them are hardcoded into the public files:
+
+| Export | Purpose |
+|---|---|
+| `CANDIDATE_PROFILE` | Free-text background passed to Claude when scoring |
+| `SCORING_RUBRIC` | Rubric Claude uses alongside the profile |
+| `LINKEDIN_SEARCH_URLS` | Per-city LinkedIn search URLs |
+| `GREENHOUSE_COMPANIES` / `LEVER_COMPANIES` / `ASHBY_COMPANIES` | ATS slug lists |
+| `ROLE_EXCLUSIONS` | Personal off-target title substrings (merged with the scrapers' generic baseline of engineer/designer/recruiter/etc.) — e.g. `'product manager'` for a non-PM candidate |
+| `MAX_YOE_FLOOR` | Auto-archive postings whose stated minimum YOE exceeds this. `null` = skip. Reasonable default: `YOE + 2` |
+
+The setup wizard captures most of these; users can hand-edit the file
+afterward. `candidate-profile.example.js` is the public template with
+commented-out placeholders.
+
 ## Adding companies to scrape
 
 Company slugs live in `src/candidate-profile.js` (git-ignored), NOT in the
@@ -188,11 +207,25 @@ geography matching still see the full string.
 
 ## Auto-archive of low-scored jobs
 
-After scoring, both skill files run an auto-archive query that moves any
-job scoring ≤ 3 to `status = 'not_fit'` with the `score_reason` captured
-as `not_fit_reason`. Threshold rationale: the ≤ 3 band reliably contains
-hard non-fits (wrong geography, wrong industry, wrong function), while
-4–6 still includes borderline-legitimate options worth surfacing.
+After scoring, both skill files run three auto-archive passes that move
+jobs to `status = 'not_fit'`:
+
+1. **Score ≤ 3** — captures the `score_reason` as `not_fit_reason`. The
+   ≤ 3 band reliably contains hard non-fits (wrong geography, wrong
+   industry, wrong function); 4–6 still includes borderline-legitimate
+   options worth surfacing.
+2. **Stale LinkedIn (> 14 days)** — LinkedIn's `f_TPR=r604800` filter
+   only surfaces past-week postings, so older rows are almost always
+   closed.
+3. **YOE floor > `MAX_YOE_FLOOR`** — using `yoeFloor()` from
+   `src/scrapers/salary.js` to parse the human label (`"12+ yrs"`,
+   `"15+ yrs"`, `"8–12 yrs"`). The threshold is read from
+   `MAX_YOE_FLOOR` in `candidate-profile.js` (gitignored) and is
+   anchored to the candidate's stated comfort range — a reasonable
+   default is `YOE + 2`. Set to `null` to skip this pass. The rubric
+   still penalizes high-YOE in scoring (gate at the top of
+   `SCORING_RUBRIC`); this pass is the display-side enforcement so the
+   dashboard doesn't surface roles the candidate wouldn't apply to.
 
 The user can still find these in the Not a Fit tab and click ↩ Restore
 to bring them back to Open Roles. The feature lives in the skill files

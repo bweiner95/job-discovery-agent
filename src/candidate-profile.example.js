@@ -193,3 +193,25 @@ export const LEVER_COMPANIES = [
 export const ASHBY_COMPANIES = [
   // 'whatnot', 'linear', 'notion',
 ];
+
+// Additional title substrings to filter out (case-insensitive). Merged
+// with the scrapers' generic BASELINE_EXCLUSIONS (engineer, designer,
+// recruiter, junior-analyst, etc.). Use this for personal off-target
+// functions — e.g. if you're not a Product Manager, add 'product
+// manager'; if you're not a Marketer, add 'marketing'. Substring match,
+// so 'product manager' filters PM/Sr PM/Staff PM/Technical PM but spares
+// "Product Operations" or "Product Strategy" (neither contains the
+// exact substring "product manager").
+export const ROLE_EXCLUSIONS = [
+  // 'product manager',
+  // 'marketing',
+  // 'consultant',
+];
+
+// Maximum YOE requirement you'll consider applying to. The auto-archive
+// step parses each posting's stated minimum (e.g. "12+ yrs", "8–15 yrs")
+// and moves rows whose floor exceeds this number to Not-a-Fit. Set to
+// null to skip the YOE pass entirely. Reasonable default: your YOE + 2
+// (so an "8 yrs" candidate would set MAX_YOE_FLOOR = 10 — "10+" stays
+// visible, "12+" auto-archives).
+export const MAX_YOE_FLOOR = null;

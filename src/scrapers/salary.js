@@ -129,6 +129,18 @@ const YOE_RANGE_RE =
 const YOE_MIN_RE =
   /(?:minimum\s+(?:of\s+)?|at\s+least\s+|(?:a\s+)?minimum\s+)?(\d{1,2})\+?\s*(?:years|yrs?)\b[^.]{0,40}?(?:experience|exp\b|in\b|of\b|working|relevant|professional)/i;
 
+/**
+ * Read the lower bound (in years) from a label produced by extractYOE().
+ * "8+ yrs" -> 8, "8–12 yrs" -> 8, "12+ yrs" -> 12. Returns null if not
+ * parseable. Used by the auto-archive pass to drop postings whose
+ * required minimum exceeds the candidate's comfortable range.
+ */
+export function yoeFloor(label) {
+  if (!label) return null;
+  const m = String(label).match(/(\d{1,2})/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
 export function extractYOE(text) {
   if (!text) return null;
   const t = String(text).replace(/\s+/g, ' ');

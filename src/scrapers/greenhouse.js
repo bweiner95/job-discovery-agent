@@ -40,19 +40,37 @@ const ROLE_KEYWORDS = [
   'user acquisition',
 ];
 
-const ROLE_EXCLUSIONS = [
+// Generic baseline of off-target title substrings — anyone running this
+// agent is almost certainly not pursuing pure engineering, design,
+// recruiting, or junior-analyst roles. Personal additions (e.g. "product
+// manager", "consultant", "marketing") go in candidate-profile.js as
+// `ROLE_EXCLUSIONS` — they get merged in at scrape time below.
+const BASELINE_EXCLUSIONS = [
   'engineer', 'developer', 'designer', 'accountant', 'counsel',
   'recruiter', 'talent', 'finance', 'data engineer', 'analyst i',
   'analyst ii', 'junior', 'associate analyst',
 ];
 
+let _exclusions = null;
+async function getExclusions() {
+  if (_exclusions) return _exclusions;
+  try {
+    const profile = await import('../candidate-profile.js');
+    const extra = Array.isArray(profile.ROLE_EXCLUSIONS) ? profile.ROLE_EXCLUSIONS : [];
+    _exclusions = [...BASELINE_EXCLUSIONS, ...extra.map((s) => String(s).toLowerCase())];
+  } catch {
+    _exclusions = BASELINE_EXCLUSIONS;
+  }
+  return _exclusions;
+}
+
 const LOCATION_KEYWORDS = [
   'new york', 'los angeles', 'san francisco', 'bay area', 'remote',
 ];
 
-function matchesRole(title = '') {
+function matchesRole(title = '', exclusions = BASELINE_EXCLUSIONS) {
   const t = title.toLowerCase();
-  if (ROLE_EXCLUSIONS.some((ex) => t.includes(ex))) return false;
+  if (exclusions.some((ex) => t.includes(ex))) return false;
   return ROLE_KEYWORDS.some((k) => t.includes(k));
 }
 
@@ -76,6 +94,7 @@ export async function fetchGreenhouseJobs(cutoffOrFirstRun) {
     : (cutoffOrFirstRun instanceof Date ? cutoffOrFirstRun : new Date(cutoffOrFirstRun));
 
   const COMPANIES = await getCompanies();
+  const EXCLUSIONS = await getExclusions();
   for (const slug of COMPANIES) {
     try {
       const res = await fetch(
@@ -88,7 +107,7 @@ export async function fetchGreenhouseJobs(cutoffOrFirstRun) {
       const companyName = data.company?.name || slug;
 
       for (const job of data.jobs || []) {
-        if (!matchesRole(job.title)) continue;
+        if (!matchesRole(job.title, EXCLUSIONS)) continue;
         if (!matchesLocation(job.location?.name)) continue;
 
         if (cutoff) {

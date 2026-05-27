@@ -248,12 +248,15 @@ EOF
 
 Use this feedback as additional context — if the user repeatedly rejects similar roles, score similar new roles lower. If a strong pattern emerges, surface a rubric-update suggestion in the final summary (do NOT auto-edit the profile).
 
-**Auto-archive low scores AND stale LinkedIn listings** after scoring. Low-score auto-archive (≤ 3) catches obvious non-fits. Stale-LinkedIn auto-archive removes listings >14 days old (LinkedIn's r604800 filter only surfaces past-week jobs, so older listings are almost always closed/filled). Both run after the scoring `UPDATE`:
+**Auto-archive low scores, stale LinkedIn, AND high-YOE listings** after scoring. Low-score auto-archive (≤ 3) catches obvious non-fits. Stale-LinkedIn removes listings >14 days old (LinkedIn's r604800 filter only surfaces past-week jobs, so older listings are almost always closed/filled). High-YOE removes postings whose parsed `years_experience` floor exceeds the candidate's `MAX_YOE_FLOOR` (set in `candidate-profile.js` — if unset or null, the YOE pass is skipped). All three run after the scoring `UPDATE`:
 
 ```bash
 cd "<YOUR_PROJECT_PATH>"
 node --input-type=module << 'EOF'
 import { DatabaseSync } from 'node:sqlite';
+import { yoeFloor } from './src/scrapers/salary.js';
+const profile = await import('./src/candidate-profile.js').catch(() => ({}));
+const MAX_YOE = Number.isFinite(profile.MAX_YOE_FLOOR) ? profile.MAX_YOE_FLOOR : null;
 const db = new DatabaseSync('jobs.db');
 const lowScore = db.prepare(`
   UPDATE jobs SET status = 'not_fit',
@@ -266,7 +269,13 @@ const stale = db.prepare(`
   WHERE source='linkedin' AND (status IS NULL OR status='active') AND duplicate_of IS NULL
     AND created_at < datetime('now', '-14 days')
 `).run();
-console.log('Auto-archived', lowScore.changes, 'low-scored +', stale.changes, 'stale LinkedIn');
+let yoeCount = 0;
+if (MAX_YOE != null) {
+  const yoeRows = db.prepare(`SELECT id, years_experience FROM jobs WHERE status='active' AND years_experience IS NOT NULL AND duplicate_of IS NULL`).all();
+  const yoeUpd = db.prepare(`UPDATE jobs SET status='not_fit', not_fit_reason = COALESCE(not_fit_reason, 'Auto-archived: YOE requirement exceeds ' || ? || ' years (' || years_experience || ')') WHERE id = ?`);
+  for (const r of yoeRows) { const f = yoeFloor(r.years_experience); if (f != null && f > MAX_YOE) { yoeUpd.run(MAX_YOE, r.id); yoeCount++; } }
+}
+console.log('Auto-archived', lowScore.changes, 'low-scored +', stale.changes, 'stale LinkedIn +', yoeCount, 'high-YOE');
 db.close();
 EOF
 ```
