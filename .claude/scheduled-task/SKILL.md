@@ -369,6 +369,44 @@ node scripts/get-pipeline.js
 
 ---
 
+## Step 7.5 — LinkedIn connection scan (optional, manual trigger)
+
+The user wants warm-intro paths at companies they're targeting. **This step is NOT run automatically every agent run** because LinkedIn scraping is expensive and the user explicitly invokes it. Trigger when:
+- The user asks "find connections for X" or "scan my network at X"
+- The user marks a high-score role as Applied and wants intro paths
+- The user mentions an upcoming interview at a company we haven't scanned yet
+
+**Workflow (Chrome MCP required, signed in to LinkedIn):**
+
+1. Build the work queue:
+   ```bash
+   cd "<YOUR_PROJECT_PATH>"
+   node scripts/connections-queue.js --companies "Apple,Discord,MrBeast"
+   # or: --from-pipeline-active   (scan all active interview-stage apps)
+   # or: --from-jobs-min-score 7  (pre-apply scan for top-scoring roles)
+   ```
+   Output is a JSON queue. Each company has `linkedin_id` (if cached) or `needs_id_resolution: true`.
+
+2. **If `needs_id_resolution`**: navigate Chrome to `https://www.linkedin.com/company/{slug}/` for the target (try slug = lowercase company name, e.g. `apple`). Extract company ID via `mcp__Claude_in_Chrome__javascript_tool` with `document.documentElement.outerHTML.match(/urn:li:fsd_company:(\d+)/g)` — first ID is the canonical one. Cache it:
+   ```bash
+   node scripts/store-connections.js cache-id "Apple" "162479" "https://www.linkedin.com/company/apple/"
+   ```
+
+3. For each pass in the queue, navigate Chrome to the URL, wait 3–4 seconds, scroll a few times to trigger lazy-load, then extract result rows. The selector pattern (current as of 5/29/26): walk up each `a[href*="/in/"]` to find the DIV ancestor that contains exactly 4 `/in/` links — that's the result row. Extract name (line 0 with " • 1st" stripped), then iterate next lines skipping degree markers (`^[•·]?\s*(1st|2nd|3rd)`) and CTAs (Connect/Message/Follow) — first remaining line is headline.
+
+4. After each pass, pipe results to:
+   ```bash
+   echo '[{"company":"Apple","name":"...","headline":"...","profile_url":"...","degree":1,"is_priority_prior_employer":false}, ...]' | node scripts/store-connections.js connections
+   ```
+   `is_priority_prior_employer` must be `true` for Pass B results (the user's `PRIORITY_PRIOR_EMPLOYERS` filter matched). Set `prior_employer_match` to the LinkedIn company ID of the matching prior employer.
+
+5. Pace: ~4–5 seconds between LinkedIn navigations to avoid soft-throttling.
+
+**Honest limitations to surface in the briefing:**
+- LinkedIn returns at most ~10 results per page — pagination not yet supported, so we only see the first page per pass
+- Chrome MCP's content filter may strip return values containing query strings; if `count: 0` despite a populated DOM, it's the filter — extract slugs-only, reconstruct URLs server-side
+- "No results found" is a real answer (the intersection is genuinely empty), not always a parser bug
+
 ## Step 8 — Refresh dashboard
 
 The dashboard runs persistently via pm2. Just restart it so it picks up any DB changes:

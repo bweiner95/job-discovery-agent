@@ -401,6 +401,43 @@ node scripts/get-pipeline.js
 
 ---
 
+## Step 8.5 — LinkedIn connection scan (optional, manual trigger)
+
+NOT part of every agent run. Trigger when the user asks for "connections at X" / "who do I know at X" / "find referrals for X", or wants intro paths before applying to a high-score role.
+
+```bash
+# 1. Build the work queue
+node scripts/connections-queue.js --companies "Apple,Discord,MrBeast"   # explicit
+# or:
+node scripts/connections-queue.js --from-pipeline-active                # active apps
+node scripts/connections-queue.js --from-jobs-min-score 7               # pre-apply
+
+# 2. For each company missing linkedin_id, resolve once and cache:
+#    Navigate Chrome to https://www.linkedin.com/company/{slug}/, grab the
+#    first urn:li:fsd_company:N from page source, then:
+node scripts/store-connections.js cache-id "Apple" "162479" "https://www.linkedin.com/company/apple/"
+```
+
+For each pass in the queue, navigate to the URL, scroll a few times, extract results via Chrome MCP JS:
+
+```javascript
+// Result-row detection: walk up each /in/ link until the ancestor DIV
+// contains exactly 4 /in/ links (current LinkedIn signature). Dedupe by
+// WeakSet of containers + Set of slugs.
+// Name: lines[0] with trailing " • 1st"/"• 2nd" stripped.
+// Headline: first line after name that is NOT a degree marker
+// (^[•·]?\s*(1st|2nd|3rd)) or CTA (Connect/Message/Follow).
+// Degree: capture from the degree-marker line (1/2).
+```
+
+Then pipe to storage. **For Pass B (2nd-degree via prior employer), set `is_priority_prior_employer: true` and `prior_employer_match` to the prior employer's LinkedIn company ID.**
+
+```bash
+echo '[{"company":"Apple","name":"...","headline":"...","profile_url":"https://www.linkedin.com/in/SLUG/","degree":1,"is_priority_prior_employer":false}]' | node scripts/store-connections.js connections
+```
+
+Pace 4–5 sec between LinkedIn navigations. Don't paginate beyond first page in v1.
+
 ## Step 9 — Refresh dashboard
 
 The dashboard runs persistently via pm2:

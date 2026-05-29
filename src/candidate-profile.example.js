@@ -215,3 +215,23 @@ export const ROLE_EXCLUSIONS = [
 // (so an "8 yrs" candidate would set MAX_YOE_FLOOR = 10 — "10+" stays
 // visible, "12+" auto-archives).
 export const MAX_YOE_FLOOR = null;
+
+// Prior employers to prioritize when finding LinkedIn connections at
+// target companies. When the connections scraper runs, 2nd-degree
+// connections who previously worked at any of these get a relevance
+// boost (alongside all 1st-degree connections). Useful for warm-intro
+// chains via former colleagues at the target company.
+//
+// Each entry is a LinkedIn company ID. Find an ID by visiting the
+// company page on LinkedIn — `/company/{slug}/` — and inspecting the
+// "View all employees" link or the page source for `companyId` / `urn`.
+// Examples:
+//   Snap Inc.     → "14064"
+//   McKinsey      → "1371"
+//   Macy's        → "2920"
+//   Anthropic     → "76402327"
+//
+// Leave as [] if you don't want prior-employer prioritization.
+export const PRIORITY_PRIOR_EMPLOYERS = [
+  // { id: '14064', name: 'Snap Inc.' },
+];

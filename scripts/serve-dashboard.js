@@ -174,6 +174,49 @@ function getApplications() {
   } catch { return []; }
 }
 
+// All connections, grouped by company. Used by the Network tab + the
+// connection chip on pipeline/applied/open-roles cards.
+function getConnectionsByCompany() {
+  const db = openPipelineDb();
+  if (!db) return { groups: [], byCompany: {} };
+  try {
+    const groups = db.prepare(`
+      SELECT company,
+        COUNT(*) AS total,
+        SUM(CASE WHEN degree = 1 THEN 1 ELSE 0 END) AS first_degree,
+        SUM(CASE WHEN degree = 2 AND is_priority_prior_employer = 1 THEN 1 ELSE 0 END) AS second_priority,
+        SUM(CASE WHEN degree = 2 THEN 1 ELSE 0 END) AS second_total,
+        MAX(scanned_at) AS last_scanned_at
+      FROM connections
+      GROUP BY company
+      ORDER BY first_degree DESC, second_priority DESC, total DESC
+    `).all();
+    const all = db.prepare(`
+      SELECT * FROM connections
+      ORDER BY relevance_score DESC, degree ASC, name ASC
+    `).all();
+    db.close();
+    const byCompany = {};
+    for (const c of all) {
+      (byCompany[c.company] = byCompany[c.company] || []).push(c);
+    }
+    return { groups, byCompany };
+  } catch { return { groups: [], byCompany: {} }; }
+}
+
+// Build a quick lookup of {normalizedCompanyName → counts} so cards can
+// render a chip without re-querying per-card. Normalization is loose
+// (lowercase + collapse non-alphanumeric) so "MrBeast", "Mr. Beast", and
+// "Mr Beast" all collide.
+function normCompanyKey(s) {
+  return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+function indexConnectionCounts(groups) {
+  const idx = {};
+  for (const g of groups || []) idx[normCompanyKey(g.company)] = g;
+  return idx;
+}
+
 // Group multiple pipeline rows that represent the same logical application
 // (same company + role, often arriving via different Gmail threads — e.g., a
 // recruiter email + a calendar invite + a follow-up reply all for the same
@@ -430,7 +473,8 @@ function getDemoData() {
 
   const analytics = computeAnalytics(applications);
 
-  return { jobs, appliedJobs, notFitJobs, applications: dedupeApplications(applications), analytics };
+  const connections = getConnectionsByCompany();
+  return { jobs, appliedJobs, notFitJobs, applications: dedupeApplications(applications), analytics, connections };
 }
 
 function updateJobStatus(id, status, reason = null) {
@@ -504,6 +548,22 @@ function fmtDate(d) {
   } catch { return ''; }
 }
 
+// "👥 3 · 🎯 2" style chip: 1st-degree count then 2nd-degree-via-priority-employer count.
+// Both default to 0; if neither is present, returns empty string.
+function connectionsChip(company, index) {
+  if (!company) return '';
+  const g = index?.[normCompanyKey(company)];
+  if (!g) return '';
+  const f = g.first_degree || 0;
+  const sp = g.second_priority || 0;
+  if (f === 0 && sp === 0) return '';
+  const parts = [];
+  if (f > 0) parts.push(`👥 ${f}`);
+  if (sp > 0) parts.push(`🎯 ${sp}`);
+  const title = `${f} 1st-degree · ${sp} 2nd-degree via priority prior employer · ${g.total} total at ${esc(company)}`;
+  return `<span class="chip chip-conn" title="${title}" onclick="event.stopPropagation();showTab('network',document.querySelector('.tab[data-tab=network]'));setNetworkFilter('${esc(company).replace(/'/g, "\\'")}');">${parts.join(' · ')}</span>`;
+}
+
 function sourceLabel(source) {
   const map = { greenhouse: 'Greenhouse', lever: 'Lever', linkedin: 'LinkedIn', serpapi: 'Google', ashby: 'Ashby', alirohde: 'Newsletters', aioperators: 'Newsletters' };
   return map[source] || source;
@@ -552,7 +612,10 @@ function getCandidateFirstName() {
 }
 const CANDIDATE_FIRST_NAME = getCandidateFirstName();
 
-function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
+function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics, connections) {
+  const connGroups = connections?.groups || [];
+  const connByCompany = connections?.byCompany || {};
+  const connIndex = indexConnectionCounts(connGroups);
   const total    = jobs.length;
   const scores   = jobs.map(j => j.score).filter(s => s != null);
   const avgScore = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '—';
@@ -607,6 +670,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       <span class="chip chip-src chip-${esc(src)}">${sourceLabel(src)}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
+      ${connectionsChip(job.company, connIndex)}
     </div>
     ${rationale ? `<div class="card-snippet">${esc(rationale)}</div>` : ''}
     <div class="card-footer">
@@ -633,6 +697,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       ${job.location ? `<span class="chip chip-loc">${esc(abbrevLoc(job.location))}</span>` : ''}
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
+      ${connectionsChip(job.company, connIndex)}
     </div>
     ${job.not_fit_reason ? `<div class="card-snippet" style="font-style:italic">"${esc(job.not_fit_reason)}"</div>` : ''}
     <div class="card-footer">
@@ -661,6 +726,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       <span class="chip chip-src chip-${esc(job.source || '')}">${sourceLabel(job.source || '')}</span>
       ${job.salary ? `<span class="chip chip-salary">${esc(job.salary)}</span>` : ''}
       ${job.years_experience ? `<span class="chip chip-yoe" title="Experience required by the job description">${esc(job.years_experience)}</span>` : ''}
+      ${connectionsChip(job.company, connIndex)}
     </div>
     <div class="card-footer">
       <span class="card-date">${fmtDate(job.created_at)}</span>
@@ -681,7 +747,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
       const isCold = app.is_cold && !['offer','rejection'].includes(status);
       return `
 <tr class="${isCold ? 'cold-row' : ''}">
-  <td><strong>${esc(app.company || '')}</strong></td>
+  <td><strong>${esc(app.company || '')}</strong> ${connectionsChip(app.company, connIndex)}</td>
   <td>${app.role ? esc(app.role) : '<em style="color:#B5ADA5;font-weight:400">Role not captured</em>'}</td>
   <td>${fmtDate(app.last_activity_date)}${isCold ? ' 🥶' : ''}</td>
 </tr>`;
@@ -779,6 +845,30 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 .chip-loc{background:#EFEAE4;color:#6B6B6B}
 .chip-salary{background:rgba(111,143,128,.15);color:#3F5F54}
 .chip-yoe{background:rgba(120,110,160,.15);color:#574F73}
+.chip-conn{background:rgba(60,120,200,.12);color:#1F4F7A;cursor:pointer}
+.chip-conn:hover{background:rgba(60,120,200,.20)}
+
+/* ── Network tab ── */
+.network-wrap{padding:32px;max-width:1100px;margin:0 auto}
+.net-toolbar{display:flex;gap:12px;align-items:center;margin-bottom:24px;flex-wrap:wrap}
+.net-search{flex:1;min-width:200px;padding:8px 12px;border:1px solid #E5DDD4;border-radius:8px;font-size:14px;background:#fff}
+.net-company{background:#fff;border:1px solid #ECE4D8;border-radius:12px;padding:20px 24px;margin-bottom:16px}
+.net-company-header{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid #F3ECE0;padding-bottom:12px;margin-bottom:12px}
+.net-company-name{font-size:18px;font-weight:600;color:#2B2B2B}
+.net-company-meta{font-size:13px;color:#9E9289}
+.net-conn-row{display:grid;grid-template-columns:1fr auto auto;gap:12px;padding:10px 0;border-bottom:1px solid #F8F3EA;align-items:center}
+.net-conn-row:last-child{border-bottom:none}
+.net-conn-name{font-weight:500;color:#2B2B2B}
+.net-conn-name a{color:#1F4F7A;text-decoration:none}
+.net-conn-name a:hover{text-decoration:underline}
+.net-conn-headline{font-size:13px;color:#6B6B6B;margin-top:2px}
+.net-conn-badges{display:flex;gap:6px;align-items:center}
+.net-badge{font-size:11px;padding:2px 8px;border-radius:6px;font-weight:500}
+.net-badge.b-1st{background:rgba(60,120,200,.15);color:#1F4F7A}
+.net-badge.b-2nd{background:#EFEAE4;color:#6B6B6B}
+.net-badge.b-prior{background:rgba(220,150,60,.15);color:#8B5A1B}
+.net-conn-actions{font-size:12px;color:#9E9289}
+.net-empty{padding:80px 0;text-align:center;color:#9E9289}
 .chip-src{background:#EFEAE4;color:#6B6B6B}
 .chip-linkedin{background:#EAF0F7;color:#1a5276}
 .chip-greenhouse{background:#E8F2ED;color:#2e6b35}
@@ -979,11 +1069,12 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 
 <!-- Tabs -->
 <div class="tabs">
-  <div class="tab active" onclick="showTab('roles',this)">Open Roles <span class="tab-count">${total}</span></div>
-  <div class="tab" onclick="showTab('pipeline',this)">Pipeline <span class="tab-count">${applications.length}</span></div>
-  <div class="tab" onclick="showTab('analytics',this)">Analytics</div>
-  <div class="tab" onclick="showTab('applied',this)">Applied <span class="tab-count">${appliedJobs.length}</span></div>
-  <div class="tab" onclick="showTab('notfit',this)">Not a Fit <span class="tab-count">${notFitJobs.length}</span></div>
+  <div class="tab active" onclick="showTab('roles',this)" data-tab="roles">Open Roles <span class="tab-count">${total}</span></div>
+  <div class="tab" onclick="showTab('pipeline',this)" data-tab="pipeline">Pipeline <span class="tab-count">${applications.length}</span></div>
+  <div class="tab" onclick="showTab('network',this)" data-tab="network">Network <span class="tab-count">${connGroups.reduce((a,g)=>a+(g.total||0),0)}</span></div>
+  <div class="tab" onclick="showTab('analytics',this)" data-tab="analytics">Analytics</div>
+  <div class="tab" onclick="showTab('applied',this)" data-tab="applied">Applied <span class="tab-count">${appliedJobs.length}</span></div>
+  <div class="tab" onclick="showTab('notfit',this)" data-tab="notfit">Not a Fit <span class="tab-count">${notFitJobs.length}</span></div>
 </div>
 
 <!-- Open Roles -->
@@ -1034,6 +1125,55 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
     ${applications.length === 0
       ? '<div class="empty-state">No pipeline data. Run /job-hunt to scan Gmail for application emails.</div>'
       : pipelineSections}
+  </div>
+</div>
+
+<!-- Network -->
+<div id="tab-network" class="tab-panel">
+  <div class="network-wrap">
+    <div class="net-toolbar">
+      <input id="net-search" class="net-search" type="text" placeholder="Filter by company or name…" oninput="applyNetworkFilter()">
+      <span style="font-size:13px;color:#9E9289">👥 = 1st-degree · 🎯 = 2nd-degree via priority prior employer</span>
+    </div>
+    ${connGroups.length === 0 ? `
+      <div class="net-empty">
+        <div style="font-size:48px;margin-bottom:16px">👥</div>
+        <div style="font-size:18px;font-weight:500;color:#6B6B6B;margin-bottom:8px">No connections scanned yet</div>
+        <div style="font-size:14px;color:#9E9289;max-width:520px;margin:0 auto">
+          Run <code style="background:#F3ECE0;padding:2px 6px;border-radius:4px">node scripts/connections-queue.js --from-pipeline-active</code><br>
+          to build a work queue, then drive LinkedIn through Chrome MCP and<br>
+          pipe results to <code style="background:#F3ECE0;padding:2px 6px;border-radius:4px">node scripts/store-connections.js connections</code>.
+        </div>
+      </div>
+    ` : connGroups.map(g => {
+      const conns = connByCompany[g.company] || [];
+      return `
+      <div class="net-company" data-company="${esc(g.company)}">
+        <div class="net-company-header">
+          <div class="net-company-name">${esc(g.company)}</div>
+          <div class="net-company-meta">
+            ${g.first_degree > 0 ? `<span class="net-badge b-1st">👥 ${g.first_degree} 1st</span>` : ''}
+            ${g.second_priority > 0 ? `<span class="net-badge b-prior">🎯 ${g.second_priority} ex-priority</span>` : ''}
+            ${g.second_total > g.second_priority ? `<span class="net-badge b-2nd">${g.second_total - g.second_priority} 2nd</span>` : ''}
+            <span style="margin-left:8px">scanned ${fmtDate(g.last_scanned_at)}</span>
+          </div>
+        </div>
+        ${conns.map(c => `
+        <div class="net-conn-row" data-name="${esc((c.name || '').toLowerCase())}">
+          <div>
+            <div class="net-conn-name">${c.profile_url ? `<a href="${esc(c.profile_url)}" target="_blank" rel="noopener noreferrer">${esc(c.name)} ↗</a>` : esc(c.name)}</div>
+            <div class="net-conn-headline">${esc(c.headline || '—')}</div>
+          </div>
+          <div class="net-conn-badges">
+            ${c.degree === 1 ? '<span class="net-badge b-1st">1st</span>' : '<span class="net-badge b-2nd">2nd</span>'}
+            ${c.is_priority_prior_employer ? '<span class="net-badge b-prior">ex-priority</span>' : ''}
+          </div>
+          <div class="net-conn-actions">
+            ${c.outreach_status && c.outreach_status !== 'none' ? `<span style="font-weight:500">${c.outreach_status}</span>` : ''}
+          </div>
+        </div>`).join('')}
+      </div>`;
+    }).join('')}
   </div>
 </div>
 
@@ -1185,7 +1325,29 @@ function showTab(name, el) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
-  el.classList.add('active');
+  (el || document.querySelector('.tab[data-tab="' + name + '"]'))?.classList.add('active');
+}
+
+// ── Network tab filter ───────────────────────────────────────────────────────
+function applyNetworkFilter() {
+  const q = (document.getElementById('net-search')?.value || '').toLowerCase().trim();
+  document.querySelectorAll('.net-company').forEach(group => {
+    const company = (group.dataset.company || '').toLowerCase();
+    const rows = group.querySelectorAll('.net-conn-row');
+    let visibleRows = 0;
+    rows.forEach(r => {
+      const name = r.dataset.name || '';
+      const match = !q || company.includes(q) || name.includes(q);
+      r.style.display = match ? '' : 'none';
+      if (match) visibleRows++;
+    });
+    // Hide the whole company group if no rows match and the company name doesn't match either
+    group.style.display = (!q || visibleRows > 0 || company.includes(q)) ? '' : 'none';
+  });
+}
+function setNetworkFilter(companyName) {
+  const el = document.getElementById('net-search');
+  if (el) { el.value = companyName; applyNetworkFilter(); el.focus(); }
 }
 
 // ── Source filter ─────────────────────────────────────────────────────────────
@@ -1689,7 +1851,8 @@ const server = http.createServer((req, res) => {
     const rawApplications = getApplications();
     const applications = dedupeApplications(rawApplications);
     const analytics  = computeAnalytics(rawApplications);
-    const html = renderPage(jobs, notFitJobs, appliedJobs, applications, analytics);
+    const connections = getConnectionsByCompany();
+    const html = renderPage(jobs, notFitJobs, appliedJobs, applications, analytics, connections);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
     return;

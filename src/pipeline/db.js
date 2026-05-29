@@ -33,16 +33,6 @@ function initSchema(db) {
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
-    -- max_stage_reached tracks the furthest stage an application ever
-    -- reached, separate from current_status. Without this, the funnel
-    -- "loses" credit when an app moves to rejection — e.g. an app that
-    -- reached interview_follow_up before being rejected would only
-    -- count as "applied" in the funnel, making the funnel shrink at
-    -- advanced stages when rejections come in. Idempotent — silently
-    -- noop if the column already exists.
-  `);
-  try { db.exec(`ALTER TABLE applications ADD COLUMN max_stage_reached TEXT`); } catch { /* column exists */ }
-
     CREATE TABLE IF NOT EXISTS email_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       application_id INTEGER REFERENCES applications(id),
@@ -66,7 +56,47 @@ function initSchema(db) {
       key TEXT PRIMARY KEY,
       value TEXT
     );
+
+    -- LinkedIn ID cache: target-company name → LinkedIn company ID. We
+    -- resolve once via Chrome MCP and reuse forever after, since IDs are
+    -- stable. Lets the people-search filter use the precise currentCompany
+    -- ID rather than fuzzy keyword matching.
+    CREATE TABLE IF NOT EXISTS linkedin_companies (
+      name TEXT PRIMARY KEY,            -- normalized company name (lowercase)
+      display_name TEXT,                -- as the user typed it
+      linkedin_id TEXT NOT NULL,
+      linkedin_url TEXT,
+      resolved_at TEXT DEFAULT (datetime('now'))
+    );
+
+    -- Connections found at target companies. The point: surface 1st-degree
+    -- LinkedIn connections (and 2nd-degree via prior employers like Snap)
+    -- at companies the candidate is targeting, so they can ask for warm
+    -- referrals before / during the application.
+    CREATE TABLE IF NOT EXISTS connections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company TEXT NOT NULL,            -- target company at scan time
+      target_title TEXT,                -- role title used for relevance scoring (optional)
+      name TEXT NOT NULL,
+      headline TEXT,                    -- their current title text
+      profile_url TEXT,                 -- LinkedIn profile URL (used as join key)
+      degree INTEGER,                   -- 1 = direct, 2 = second-degree
+      is_priority_prior_employer INTEGER DEFAULT 0,
+      prior_employer_match TEXT,        -- the prior-employer ID that matched (Snap etc.)
+      relevance_score INTEGER DEFAULT 0,
+      notes TEXT,                       -- user-editable
+      outreach_status TEXT DEFAULT 'none',  -- none / drafted / sent / replied
+      outreach_sent_at TEXT,
+      scanned_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(company, profile_url)
+    );
+    CREATE INDEX IF NOT EXISTS idx_connections_company ON connections(company);
+    CREATE INDEX IF NOT EXISTS idx_connections_relevance ON connections(relevance_score DESC);
   `);
+  // max_stage_reached column: separate from current_status so the
+  // analytics funnel doesn't shrink when an app moves to rejection.
+  // Idempotent — noop if the column already exists.
+  try { db.exec(`ALTER TABLE applications ADD COLUMN max_stage_reached TEXT`); } catch { /* column exists */ }
 }
 
 // ─── Run tracking ────────────────────────────────────────────────────────────
@@ -290,4 +320,116 @@ export function setSetting(key, value) {
     INSERT INTO settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = ?
   `).run(key, value, value);
+}
+
+// ─── LinkedIn ID cache ────────────────────────────────────────────────────────
+
+function normCompanyName(s) {
+  return (s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ');
+}
+
+export function getLinkedinCompany(name) {
+  const db = getDb();
+  return db.prepare(`SELECT * FROM linkedin_companies WHERE name = ?`).get(normCompanyName(name)) ?? null;
+}
+
+export function setLinkedinCompany({ name, linkedin_id, linkedin_url, display_name }) {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO linkedin_companies (name, display_name, linkedin_id, linkedin_url)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(name) DO UPDATE SET
+      display_name = excluded.display_name,
+      linkedin_id  = excluded.linkedin_id,
+      linkedin_url = excluded.linkedin_url,
+      resolved_at  = datetime('now')
+  `).run(normCompanyName(name), display_name || name, linkedin_id, linkedin_url || null);
+}
+
+// ─── Connections ──────────────────────────────────────────────────────────────
+
+// Score a connection's likely usefulness for warm-intro purposes.
+// Higher = more useful. The user explicitly does NOT want non-matching
+// headlines to be excluded — they can still help with a referral — so
+// this only sorts, never filters.
+export function computeRelevanceScore({ degree, is_priority_prior_employer, headline, target_title }) {
+  let score = 0;
+  if (degree === 1) score += 50;
+  else if (degree === 2) score += 20;
+  if (is_priority_prior_employer) score += 30;
+
+  const stop = new Set([
+    'manager','senior','sr','jr','junior','lead','director','head','vp','chief',
+    'of','the','and','to','at','in','for','a','an','&','or','staff','principal',
+    'associate','specialist','program','project','team',
+  ]);
+  const kw = (target_title || '').toLowerCase().split(/[^a-z]+/)
+    .filter(w => w.length > 2 && !stop.has(w));
+  const head = (headline || '').toLowerCase();
+  for (const k of kw) if (head.includes(k)) score += 10;
+  return score;
+}
+
+export function upsertConnection(c) {
+  const db = getDb();
+  const relevance_score = computeRelevanceScore(c);
+  const r = db.prepare(`
+    INSERT INTO connections
+      (company, target_title, name, headline, profile_url, degree,
+       is_priority_prior_employer, prior_employer_match, relevance_score)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(company, profile_url) DO UPDATE SET
+      headline = COALESCE(excluded.headline, headline),
+      degree = MIN(degree, excluded.degree),
+      is_priority_prior_employer = MAX(is_priority_prior_employer, excluded.is_priority_prior_employer),
+      prior_employer_match = COALESCE(excluded.prior_employer_match, prior_employer_match),
+      relevance_score = MAX(relevance_score, excluded.relevance_score),
+      target_title = COALESCE(target_title, excluded.target_title),
+      scanned_at = datetime('now')
+  `).run(
+    c.company,
+    c.target_title || null,
+    c.name,
+    c.headline || null,
+    c.profile_url || null,
+    c.degree ?? null,
+    c.is_priority_prior_employer ? 1 : 0,
+    c.prior_employer_match || null,
+    relevance_score,
+  );
+  return r.changes > 0;
+}
+
+export function getConnectionsByCompany(company) {
+  const db = getDb();
+  return db.prepare(`
+    SELECT * FROM connections WHERE company = ?
+    ORDER BY relevance_score DESC, degree ASC, name ASC
+  `).all(company);
+}
+
+export function getConnectionCountsByCompany() {
+  const db = getDb();
+  return db.prepare(`
+    SELECT
+      company,
+      COUNT(*) AS total,
+      SUM(CASE WHEN degree = 1 THEN 1 ELSE 0 END) AS first_degree,
+      SUM(CASE WHEN degree = 2 AND is_priority_prior_employer = 1 THEN 1 ELSE 0 END) AS second_degree_priority,
+      SUM(CASE WHEN degree = 2 THEN 1 ELSE 0 END) AS second_degree_total,
+      MAX(scanned_at) AS last_scanned_at
+    FROM connections
+    GROUP BY company
+  `).all();
+}
+
+export function updateConnectionOutreach(id, status, notes) {
+  const db = getDb();
+  db.prepare(`
+    UPDATE connections SET
+      outreach_status = ?,
+      outreach_sent_at = CASE WHEN ? = 'sent' THEN datetime('now') ELSE outreach_sent_at END,
+      notes = COALESCE(?, notes)
+    WHERE id = ?
+  `).run(status, status, notes ?? null, id);
 }
