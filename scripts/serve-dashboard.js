@@ -505,7 +505,7 @@ function fmtDate(d) {
 }
 
 function sourceLabel(source) {
-  const map = { greenhouse: 'Greenhouse', lever: 'Lever', linkedin: 'LinkedIn', serpapi: 'Google', ashby: 'Ashby', alirohde: 'Newsletters' };
+  const map = { greenhouse: 'Greenhouse', lever: 'Lever', linkedin: 'LinkedIn', serpapi: 'Google', ashby: 'Ashby', alirohde: 'Newsletters', aioperators: 'Newsletters' };
   return map[source] || source;
 }
 
@@ -518,7 +518,7 @@ function applyUrl(job) {
 }
 
 function viewButtonLabel(source) {
-  const map = { linkedin: 'View on LinkedIn', greenhouse: 'View on Greenhouse', lever: 'View on Lever', serpapi: 'View Job', ashby: 'View on Ashby', alirohde: 'Apply' };
+  const map = { linkedin: 'View on LinkedIn', greenhouse: 'View on Greenhouse', lever: 'View on Lever', serpapi: 'View Job', ashby: 'View on Ashby', alirohde: 'Apply', aioperators: 'Apply' };
   return map[source] || 'View Job';
 }
 
@@ -562,7 +562,7 @@ function renderPage(jobs, notFitJobs, appliedJobs, applications, analytics) {
   const countLinkedIn   = jobs.filter(j => j.source === 'linkedin').length;
   const countGreenhouse = jobs.filter(j => j.source === 'greenhouse').length;
   const countAshby      = jobs.filter(j => j.source === 'ashby').length;
-  const countAliRohde   = jobs.filter(j => j.source === 'alirohde').length;
+  const countNewsletters = jobs.filter(j => j.source === 'alirohde' || j.source === 'aioperators').length;
 
   const lastUpdated = (() => {
     const dates = jobs.map(j => j.created_at).filter(Boolean).sort().reverse();
@@ -785,6 +785,7 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
 .chip-lever{background:#FAF0E8;color:#8a4a1a}
 .chip-ashby{background:#F0E8F5;color:#5a3a8a}
 .chip-alirohde{background:#FDEEDF;color:#a06236}
+.chip-aioperators{background:#FDEEDF;color:#a06236}
 .card-snippet{font-size:11.5px;color:#6B6B6B;line-height:1.55;margin-bottom:10px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .card-footer{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid #EFEAE4}
 .card-date{font-size:11px;color:#B5ADA5;font-style:italic}
@@ -971,7 +972,7 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
       <button class="source-pill" onclick="filterSource('linkedin',this)">LinkedIn ${countLinkedIn}</button>
       <button class="source-pill" onclick="filterSource('greenhouse',this)">Greenhouse ${countGreenhouse}</button>
       <button class="source-pill" onclick="filterSource('ashby',this)">Ashby ${countAshby}</button>
-      <button class="source-pill" onclick="filterSource('alirohde',this)">Newsletters ${countAliRohde}</button>
+      <button class="source-pill" onclick="filterSource('newsletter',this)">Newsletters ${countNewsletters}</button>
     </div>
   </div>
 </div>
@@ -1229,7 +1230,14 @@ function applyFilters() {
     const src   = card.dataset.source;
     const text  = card.innerText.toLowerCase();
     let ok = true;
-    if (activeSource !== 'all' && src !== activeSource) ok = false;
+    if (activeSource !== 'all') {
+      if (activeSource === 'newsletter') {
+        // The Newsletters pill is a union of all curated-newsletter sources.
+        if (src !== 'alirohde' && src !== 'aioperators') ok = false;
+      } else if (src !== activeSource) {
+        ok = false;
+      }
+    }
     if (q && !text.includes(q)) ok = false;
     if (scoreMin !== 'all') {
       const min = Number(scoreMin);
@@ -1302,7 +1310,7 @@ document.addEventListener('keydown', e => {
 // ── JD preview panel ─────────────────────────────────────────────────────────
 let _jdCurrentId = null;
 
-const SOURCE_LABELS = { greenhouse: 'Greenhouse', lever: 'Lever', linkedin: 'LinkedIn', serpapi: 'Google', ashby: 'Ashby' };
+const SOURCE_LABELS = { greenhouse: 'Greenhouse', lever: 'Lever', linkedin: 'LinkedIn', serpapi: 'Google', ashby: 'Ashby', alirohde: 'Newsletters', aioperators: 'Newsletters' };
 
 async function openJdPanel(ev, id) {
   if (ev?.target?.closest('button, a')) return; // ignore clicks on buttons/links inside card

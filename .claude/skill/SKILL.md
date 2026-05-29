@@ -219,6 +219,22 @@ The processor parses listings, resolves Substack redirects to real ATS URLs, and
 
 Skip silently if no new editions are found.
 
+### Step 2.5b — AI Operators Substack (bi-weekly)
+
+Same shape as Ali Rohde, different sender + line format. Search `from:aioperators@substack.com after:YYYY/MM/DD`. For each new volume (compare subject "Vol. NNN" against existing `v{NNN}-...` job_ids in the DB), fetch and pipe to:
+
+```bash
+cd "<YOUR_PROJECT_PATH>"
+python3 -c "
+import json
+print(json.dumps({'subject': '<SUBJECT>', 'date': 'YYYY-MM-DD', 'body': '''<BODY>'''}))
+" | node scripts/process-aioperators-email.js
+```
+
+Line format is **company-first** (different from Ali Rohde): `Company (Stage, Industry, Location), Title [substack-redirect-url]`. Parser triggers on the "Roundup of N new AI roles" header. Same Substack `[ url ]` → `[url]` whitespace normalization applies. Inserts with `source='aioperators'`. Output: `{ vol, totalParsed, new, dupes, crossSourceDupes, resolved }`.
+
+Skip silently if no new volume since the last processed `v{NNN}`.
+
 ### Step 2.6 — Backfill salary + years-of-experience
 
 ```bash

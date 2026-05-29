@@ -150,6 +150,35 @@ The processor parses the listings, resolves each Substack redirect to the real A
 
 If the search returns nothing newer than the most recent edition already in the DB, skip this step silently.
 
+### Step 2.5b — AI Operators Substack (bi-weekly, Wednesdays)
+
+AI Operators (Evan Lee) sends a bi-weekly Substack newsletter ("Vol. NNN // AI Operators: N Chief of Staff & BizOps jobs in AI") with curated CoS / BizOps roles at AI startups across all stages. Search and process same as Ali Rohde:
+
+```
+mcp__gmail__search_emails: from:aioperators@substack.com after:YYYY/MM/DD
+```
+
+For each unprocessed volume (compare subject "Vol. NNN" against most recent `v{NNN}-...` job_id in DB), fetch the body and pipe to the processor:
+
+```bash
+cd "<YOUR_PROJECT_PATH>"
+python3 -c "
+import json
+print(json.dumps({
+  'subject': '<EMAIL SUBJECT>',
+  'date': 'YYYY-MM-DD',
+  'body': '''<FULL PLAIN-TEXT BODY HERE>'''
+}))
+" | node scripts/process-aioperators-email.js
+```
+
+The line format is **company-first** (different from Ali Rohde):
+`Company (Stage, Industry, Location), Title [substack-redirect-url]`
+
+The processor parses listings under the "Roundup of N new AI roles" header, resolves Substack redirects, and inserts with `source='aioperators'`. Output: `{ vol, totalParsed, new, dupes, crossSourceDupes, resolved }`. Same Substack `[ url ]` → `[url]` whitespace normalization as Ali Rohde applies (the parser regex requires no space between `[` and the URL).
+
+Skip silently if no new volume since the last processed `v{NNN}` in the DB.
+
 ### Step 2.6 — Backfill salary + years-of-experience
 
 ```bash
