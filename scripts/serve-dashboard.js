@@ -40,6 +40,7 @@ function openJobsDb() {
     try { db.exec(`ALTER TABLE jobs ADD COLUMN status TEXT DEFAULT 'active'`); } catch {}
     try { db.exec(`ALTER TABLE jobs ADD COLUMN not_fit_reason TEXT`); } catch {}
     try { db.exec(`ALTER TABLE jobs ADD COLUMN duplicate_of INTEGER`); } catch {}
+    try { db.exec(`ALTER TABLE jobs ADD COLUMN years_experience TEXT`); } catch {}
     return db;
   } catch { return null; }
 }

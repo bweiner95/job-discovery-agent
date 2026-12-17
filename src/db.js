@@ -31,6 +31,7 @@ function initSchema(db) {
       salary       TEXT,
       description  TEXT,
       posted_at    TEXT,
+      years_experience TEXT,
       score        INTEGER,
       score_reason TEXT,
       status       TEXT    DEFAULT 'active',
@@ -53,6 +54,7 @@ function initSchema(db) {
   try { db.exec(`ALTER TABLE jobs ADD COLUMN duplicate_of INTEGER`); } catch {}
   try { db.exec(`ALTER TABLE jobs ADD COLUMN status TEXT DEFAULT 'active'`); } catch {}
   try { db.exec(`ALTER TABLE jobs ADD COLUMN not_fit_reason TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE jobs ADD COLUMN years_experience TEXT`); } catch {}
 }
 
 // ─── Cross-source duplicate detection ────────────────────────────────────────
