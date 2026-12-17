@@ -398,6 +398,54 @@ function computeAnalytics(rawApplications) {
   // Rejection rate
   const rejectionRate = total > 0 ? Math.round((rejections / total) * 100) : 0;
 
+  // Stage-group counts: one count per unique company+role, using the highest
+  // stage reached across ALL raw entries for that role. This prevents the
+  // dedupeApplications pickWinner (which uses current_status, not max_stage_reached)
+  // from discarding a higher max_stage_reached on a losing sibling entry.
+  const PEAK_RANK = {
+    accepted: 8, offer: 7, interview_follow_up: 6, take_home_submitted: 5,
+    interview_scheduled: 4, recruiter_outreach: 3, application_viewed: 2, applied: 1,
+  };
+
+  const normRole = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  // Use the round-name pattern from dedupeApplications so lone round-name entries
+  // (no matching real-role entry) still count under a company-only key.
+  const ROUND_RE = /^(builders|phone\s*screen|recruiter\s*screen|technical\s*screen|onsite|on\s*site|virtual|in\s*person|final\s*round|hiring\s*manager|behavioral|culture\s*fit)?\s*(interview|screen|round|panel|chat|conversation|call)?$/i;
+  const isRoundEntry = r => !r || r.length < 4 || ROUND_RE.test(r.trim());
+
+  // Pass 1: record the best real-role key per company so round-name entries can join it.
+  const bestRoleKeyByCompany = new Map(); // normCompany → key used by the real-role entry
+  for (const a of rawApplications) {
+    if (!a.company || isRoundEntry(a.role)) continue;
+    const c = normRole(a.company);
+    const key = `${c}::${normRole(a.role)}`;
+    if (!bestRoleKeyByCompany.has(c)) bestRoleKeyByCompany.set(c, key);
+  }
+
+  // Pass 2: for every raw entry, find its canonical key and track peak stage.
+  const peakByRole = new Map(); // key → highest PEAK_RANK value seen
+  for (const a of rawApplications) {
+    if (!a.company) continue;
+    const c = normRole(a.company);
+    const key = isRoundEntry(a.role)
+      ? (bestRoleKeyByCompany.get(c) ?? `${c}::`) // merge into the real-role key
+      : `${c}::${normRole(a.role)}`;
+    const r1 = PEAK_RANK[a.max_stage_reached] ?? 0;
+    const r2 = PEAK_RANK[a.current_status]    ?? 0;
+    const rank = Math.max(r1, r2);
+    if (!peakByRole.has(key) || rank > peakByRole.get(key)) peakByRole.set(key, rank);
+  }
+
+  let initialInterviews = 0;
+  let laterInterviews   = 0;
+  let offerCount        = 0;
+
+  for (const rank of peakByRole.values()) {
+    if (rank >= PEAK_RANK.offer)               offerCount++;
+    if (rank >= PEAK_RANK.take_home_submitted) laterInterviews++;
+    if (rank >= PEAK_RANK.recruiter_outreach)  initialInterviews++;
+  }
+
   return {
     total,
     funnel: counts,
@@ -410,6 +458,9 @@ function computeAnalytics(rawApplications) {
     coldRate,
     coldCount,
     activeCount,
+    initialInterviews,
+    laterInterviews,
+    offerCount,
   };
 }
 
@@ -1188,19 +1239,19 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
         <div class="an-card-sub">${analytics.activeCount} active · ${analytics.rejections} rejected</div>
       </div>
       <div class="an-card">
-        <div class="an-card-label">Response Rate</div>
-        <div class="an-card-value">${analytics.responseRate}%</div>
-        <div class="an-card-sub">apps that got past "applied"</div>
+        <div class="an-card-label">Recruiter / 1st Interview</div>
+        <div class="an-card-value">${analytics.initialInterviews}</div>
+        <div class="an-card-sub">${analytics.total > 0 ? Math.round((analytics.initialInterviews / analytics.total) * 100) : 0}% of applications · recruiter screens &amp; first interviews</div>
       </div>
       <div class="an-card">
-        <div class="an-card-label">Median Response</div>
-        <div class="an-card-value">${analytics.medianResponseDays !== null ? analytics.medianResponseDays + 'd' : '—'}</div>
-        <div class="an-card-sub">days from apply to first reply</div>
+        <div class="an-card-label">Later Round Interviews</div>
+        <div class="an-card-value">${analytics.laterInterviews}</div>
+        <div class="an-card-sub">${analytics.total > 0 ? Math.round((analytics.laterInterviews / analytics.total) * 100) : 0}% of applications · panels, take-homes &amp; follow-ups</div>
       </div>
       <div class="an-card">
-        <div class="an-card-label">Cold Rate</div>
-        <div class="an-card-value">${analytics.coldRate}%</div>
-        <div class="an-card-sub">${analytics.coldCount} of ${analytics.activeCount} active apps idle 14+ days</div>
+        <div class="an-card-label">Offers</div>
+        <div class="an-card-value">${analytics.offerCount}</div>
+        <div class="an-card-sub">${analytics.initialInterviews > 0 ? Math.round((analytics.offerCount / analytics.initialInterviews) * 100) : 0}% close rate from 1st interview</div>
       </div>
     </div>
 
@@ -1411,9 +1462,15 @@ function applyFilters() {
     if (ok) shown++;
   });
 
-  // Sort visible cards
+  // Sort visible cards. Both modes use the other field as a secondary
+  // tiebreaker — sorting by Newest with score as the tiebreaker keeps
+  // same-day picks ordered by quality.
   const sorted = [...cards].sort((a, b) => {
-    if (sortBy === 'newest') return (b.dataset.date || '').localeCompare(a.dataset.date || '');
+    if (sortBy === 'newest') {
+      const dateCmp = (b.dataset.date || '').localeCompare(a.dataset.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      return Number(b.dataset.score) - Number(a.dataset.score);
+    }
     const diff = Number(b.dataset.score) - Number(a.dataset.score);
     return diff !== 0 ? diff : (b.dataset.date || '').localeCompare(a.dataset.date || '');
   });
