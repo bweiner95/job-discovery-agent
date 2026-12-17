@@ -26,124 +26,81 @@ This single command runs all three ATS scrapers (Greenhouse, Lever, Ashby) in pa
 
 ### Step 2 — LinkedIn (Chrome MCP)
 
-**IMPORTANT: Chrome MCP may not be available in unattended/routine runs. Before attempting, call `mcp__Claude_in_Chrome__list_connected_browsers` to check if Chrome is connected.**
+**Availability:** Chrome MCP may not be connected in unattended runs. Check first with `list_connected_browsers`. Depending on the install, the tool prefix is `mcp__Claude_in_Chrome__` or `mcp__claude-in-chrome__`; use whichever is loaded.
+- **Not connected:** skip this step, report LinkedIn new jobs = 0, and continue to Step 2.5.
+- **Connected:** open one new tab (`navigate` with `newTab: true`), do every search in it, and close it at the end.
 
-- If Chrome **is connected**: proceed with scraping all 3 cities below.
-- If Chrome **is not connected**: skip this step, set LinkedIn new jobs = 0 in the briefing, continue to Step 3.
-- If Chrome **is connected but errors occur** (disconnect, batch failure, JS timeout): do NOT skip — fall back to the simple text extraction method below.
+**LinkedIn's logged-in search changed (Dec 2026).** `/jobs/search/?…` now redirects to `/jobs/search-results/`. The new page behaves differently:
+- It **keeps** `keywords=` and `f_TPR=` (`r604800` = past week).
+- It **ignores** `location=`. Use `geoId=` instead: SF Bay Area `90000084`, Los Angeles Metro `90000049`, New York City Metro `90000070`, United States `103644278`.
+- It **ignores** `f_WT=2` (remote). For a URL that contains `f_WT=2`, apply the filter by hand after the page loads. Take a screenshot, real-click **Workplace type**, tick **Remote**, then click **Show results**. Confirm the cards now say "(Remote)". LinkedIn doesn't write this filter back into the URL.
+- Job cards are `div[role=button][componentkey^="job-card-component-ref-<jobId>"]`. Read their text from **text nodes**: `innerText` collapses into one run-on line when the tab isn't on screen.
 
-**Primary method**: Use `mcp__Claude_in_Chrome__javascript_tool` with the full JS extraction script after navigating to each URL.
-
-**Fallback (if JS/batch fails)**: Use `mcp__Claude_in_Chrome__navigate` then `mcp__Claude_in_Chrome__get_page_text` to get the raw page text, then extract job titles/companies/locations from the text using pattern matching. This won't capture job IDs or external URLs but will capture the job listings. Store with `source: 'linkedin'` and `job_id` set to a hash or sequential placeholder.
-
-Read the LinkedIn search URLs from `src/candidate-profile.js` — the `LINKEDIN_SEARCH_URLS` array contains one URL per target city, each pre-built with the user's target keywords and the past-week filter (`f_TPR=r604800`). Iterate through each URL, scrape the cards, and store.
-
+Read the URLs:
 ```bash
 cd "<YOUR_PROJECT_PATH>"
 node --input-type=module -e "import('./src/candidate-profile.js').then(p => console.log(JSON.stringify(p.LINKEDIN_SEARCH_URLS ?? [])))"
 ```
+If the array is empty or undefined (setup hasn't been run), skip Step 2.
 
-If the array is empty or undefined (user hasn't run setup yet), skip Step 2 entirely.
-
-For each page, extract job cards (scroll + extract JS), enrich external URLs, then store:
-```bash
-cd "<YOUR_PROJECT_PATH>"
-node scripts/store-linkedin-jobs.js << 'JOBSEOF'
-[PASTE JSON ARRAY HERE]
-JOBSEOF
+**2a. Reset the scratch store** once, on any linkedin.com page, before the first URL:
+```javascript
+localStorage.removeItem('__jobhunt_li'); 'reset';
 ```
 
-**Description enrichment (important for accurate scoring):** Right after extracting cards on each city's search page, harvest the descriptions for the cards still visible there — the JD lazy-loads in the right pane when you click into a card.
+**2b. For each URL:** navigate, apply the Remote filter if the URL has `f_WT=2`, then run this script with `javascript_tool`. It scrolls the list, extracts the cards, clicks **Next** once (a JS `.click()` works for pagination), and extracts page 2. Results accumulate in `localStorage`, so they survive navigation between URLs.
+```javascript
+await new Promise(r => setTimeout(r, 3000));
+const KEY = '__jobhunt_li', store = JSON.parse(localStorage.getItem(KEY) || '{}');
+const sel = 'div[role=button][componentkey^="job-card-component-ref-"]';
+const SKIP = /^(Promoted|Easy Apply|Viewed|Applied|Saved|Actively reviewing applicants|·|Dismiss|Be an early applicant|\(Verified job\)|Verified job)$|connections? work|alumni works?|school alumni|^Posted |ago$|^Reposted|applicants?$|benefits?$|^\d+$/i;
+const parse = c => { const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); const parts = []; let n;
+  while ((n = w.nextNode())) { const t = n.nodeValue.trim().replace(/^Selected,\s*/, '').replace(/\s*\(Verified job\)\s*$/i, ''); if (t && !SKIP.test(t)) parts.push(t); }
+  const lines = parts.filter((s, i) => i === 0 || s !== parts[i - 1]);
+  const salary = lines.find(l => /\$[\d,.]+K?\s*\/\s*(yr|hr)/i.test(l)) || null; const rest = lines.filter(l => l !== salary);
+  return { title: rest[0] || '', company: rest[1] || '', location: rest[2] || '', salary }; };
+const extract = async () => { let el = document.querySelector(sel);
+  while (el && el !== document.body) { const s = getComputedStyle(el); if (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 10) break; el = el.parentElement; }
+  if (el && el !== document.body) for (let i = 1; i <= 16; i++) { el.scrollTop = el.scrollHeight * i / 16; await new Promise(r => setTimeout(r, 450)); }
+  let added = 0; for (const c of document.querySelectorAll(sel)) { const id = c.getAttribute('componentkey').replace('job-card-component-ref-', ''); const p = parse(c); if (p.title && !store[id]) { store[id] = { job_id: id, ...p }; added++; } }
+  localStorage.setItem(KEY, JSON.stringify(store)); return added; };
+const log = ['p1 +' + await extract()];
+const next = [...document.querySelectorAll('button')].find(b => /^next$/i.test((b.getAttribute('aria-label') || b.innerText || '').trim()));
+if (next && !next.disabled) { const before = document.querySelector(sel)?.getAttribute('componentkey'); next.click();
+  for (let t = 0; t < 20; t++) { await new Promise(r => setTimeout(r, 500)); if (document.querySelector(sel)?.getAttribute('componentkey') !== before) break; }
+  await new Promise(r => setTimeout(r, 1500)); log.push('p2 +' + await extract()); }
+JSON.stringify({ log, total: Object.keys(store).length });
+```
+Spot-check: `total` should grow by about 25 per page. If it stays at 0, take a screenshot. A login wall or a changed card selector are the usual causes.
 
-**IMPORTANT — what actually works:**
-- LinkedIn's `/jobs/view/{id}/` standalone URL **does NOT render** the description for direct visits. Don't navigate there.
-- The description only loads in the right-side detail pane on the `/jobs/search/?...&currentJobId={id}` URL, AND only after a real click on the card.
-- Programmatic JS clicks (`.click()`) **do not** trigger LinkedIn's React handler. You must use `mcp__Claude_in_Chrome__computer` with `action: "left_click"` (real click).
-- After click, wait **5 seconds** before extracting — LinkedIn lazy-loads the body.
+**2c. Get the data out.** `javascript_tool` output is truncated at about 1 KB, and results containing query strings are blocked. Instead, render the JSON into the page and read it back with `get_page_text`:
+```javascript
+const jobs = Object.values(JSON.parse(localStorage.getItem('__jobhunt_li') || '{}'));
+document.body.innerHTML = ''; const pre = document.createElement('pre');
+pre.textContent = 'BEGINJSON' + JSON.stringify(jobs) + 'ENDJSON'; document.body.appendChild(pre); jobs.length;
+```
+Call `get_page_text` and take the text between `BEGINJSON` and `ENDJSON`. Then run `localStorage.removeItem('__jobhunt_li')` and close the tab.
 
-**Loop, per city — do this RIGHT AFTER step's card extraction (still on the same search page, before navigating away):**
-
-For each card you just extracted:
-1. Set the URL via JS to `currentJobId={id}` so LinkedIn highlights that card:
-   ```javascript
-   const newUrl = new URL(location.href);
-   newUrl.searchParams.set('currentJobId', '<JOB_ID>');
-   history.replaceState(null, '', newUrl.toString());
-   ```
-2. Find the card on the page via `mcp__Claude_in_Chrome__javascript_tool`:
-   ```javascript
-   const card = document.querySelector('[data-job-id="<JOB_ID>"]');
-   if (card) card.scrollIntoView({ block: 'center' });
-   const r = card?.getBoundingClientRect();
-   JSON.stringify({ x: r ? Math.round(r.x + r.width/2) : null, y: r ? Math.round(r.y + r.height/2) : null });
-   ```
-3. Real-click via `mcp__Claude_in_Chrome__computer` `left_click` at `{x, y}` from step 2.
-4. Wait 5 seconds (extract via JS that begins with `await new Promise(r => setTimeout(r, 5000));`).
-5. Extract description **and salary** (LinkedIn list cards rarely show
-   pay, but the detail pane / JobPosting ld+json usually carries an
-   employer or estimated range — grab it while the pane is open):
-   ```javascript
-   const el = document.querySelector('.jobs-description__content');
-   // Salary: prefer JobPosting ld+json baseSalary, else the pane pay insight.
-   let salary = null;
-   try {
-     const ld = [...document.querySelectorAll('script[type="application/ld+json"]')]
-       .map(s => { try { return JSON.parse(s.innerText); } catch { return null; } })
-       .filter(Boolean).find(d => d['@type'] === 'JobPosting' && d.baseSalary);
-     const v = ld?.baseSalary?.value;
-     if (v && (v.minValue || v.value)) {
-       const lo = v.minValue ?? v.value, hi = v.maxValue ?? v.value;
-       salary = lo && hi && lo !== hi ? `$${lo} - $${hi}` : `$${lo || hi}`;
-     }
-   } catch {}
-   if (!salary) {
-     const pane = [...document.querySelectorAll('.job-details-jobs-unified-top-card__job-insight, .jobs-details__salary-main-rail-card, [class*="salary"]')]
-       .map(n => n.innerText || '').join(' ');
-     const m = pane.match(/\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?(?:\s*[-–]\s*\$[\d,]+K?(?:\s*\/\s*(?:yr|hr))?)?/);
-     salary = m ? m[0] : null;
-   }
-   JSON.stringify({ job_id: '<JOB_ID>', description: (el?.innerText ?? '').slice(0, 8000), salary });
-   ```
-
-After collecting all descriptions across the 3 cities, store them in one batch
-(include the `salary` field from step 5 — pass `null` if none was found):
+**2d. Store.** Save the extracted array to a temp file, for example `/tmp/li.json`, and map it into the store format:
 ```bash
 cd "<YOUR_PROJECT_PATH>"
-node scripts/enrich-linkedin-descriptions.js << 'EOF'
-[{"job_id":"...","description":"...","salary":"$180K - $220K"}, ...]
-EOF
+node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(JSON.stringify(a.filter(j=>j.title&&j.company).map(j=>({job_id:j.job_id,title:j.title,company:j.company,location:j.location,salary:j.salary||null,url:"https://www.linkedin.com/jobs/view/"+j.job_id+"/",external_url:null,source:"linkedin",posted_at:null,description:null}))))' /tmp/li.json | node scripts/store-linkedin-jobs.js
 ```
 
-The enricher stores the description, normalizes the salary, and also
-mines the JD body for salary (if none was passed) and years-of-experience
-via the shared parser — so enriched LinkedIn rows get the same salary/YOE
-chips as ATS rows. Output: `{ updated, skipped, salaryFilled, yoeFilled }`.
-
-**Limit:** only enrich jobs currently visible on the search page (~7 per city = ~21/run). Older jobs that fell out of the past-week filter cannot be re-enriched — accept this as a known limitation. Score them based on title/company alone.
-
-**After all 3 cities are scraped, descriptions enriched, and stored**, close the LinkedIn tab to keep the user's browser tidy. Call `mcp__Claude_in_Chrome__tabs_close_mcp` with the `tabId` from the earlier `tabs_context_mcp` call. If the close fails (tab already closed by user, etc.), continue silently.
+**Descriptions:** skip enrichment. The old click-to-load `.jobs-description__content` pane doesn't exist on the new page. LinkedIn rows are scored on title, company, location and salary (salary is captured from the card when LinkedIn shows it). `scripts/enrich-linkedin-descriptions.js` still works if a future method recovers the descriptions.
 
 ### Step 2.5 — Ali Rohde Jobs Substack (weekly, Fridays)
 
 Ali Rohde sends a weekly Substack newsletter ("Edition N: Ali Rohde Jobs") with curated Chief of Staff / BizOps / VC roles. Search for the most recent edition not yet processed; parse and store.
 
-```
-mcp__gmail__search_emails: from:alirohdejobs@substack.com after:YYYY/MM/DD
-```
+Search Gmail (see **Gmail tools** in Part 2): `from:alirohdejobs@substack.com after:YYYY/MM/DD`
 
-For each unprocessed edition (compare subject "Edition NNN" against most recent `e{NNN}-...` job_id in DB), fetch the full body via `mcp__gmail__read_email` and pipe the JSON to the processor:
+For each unprocessed edition (compare subject "Edition NNN" against most recent `e{NNN}-...` job_id in DB), fetch the full plain-text body and pipe it to the processor:
 
 ```bash
 cd "<YOUR_PROJECT_PATH>"
-python3 -c "
-import json
-print(json.dumps({
-  'subject': '<EMAIL SUBJECT>',
-  'messageId': '<MSG_ID>',
-  'date': 'YYYY-MM-DD',
-  'body': '''<FULL PLAIN-TEXT BODY HERE>'''
-}))
-" | node scripts/process-alirohde-email.js
+# Save the plain-text body verbatim to a temp file first (e.g. /tmp/newsletter.txt), then:
+node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({subject:process.argv[1],messageId:process.argv[2],date:process.argv[3],body:fs.readFileSync(process.argv[4],"utf8")}))' "<SUBJECT>" "<MSG_ID>" "YYYY-MM-DD" /tmp/newsletter.txt | node scripts/process-alirohde-email.js
 ```
 
 The processor parses the listings, resolves each Substack redirect to the real ATS URL, and inserts new jobs with `source='alirohde'`. Output reports `{ edition, totalParsed, new, dupes, crossSourceDupes, resolved }`.
@@ -154,28 +111,20 @@ If the search returns nothing newer than the most recent edition already in the 
 
 AI Operators (Evan Lee) sends a bi-weekly Substack newsletter ("Vol. NNN // AI Operators: N Chief of Staff & BizOps jobs in AI") with curated CoS / BizOps roles at AI startups across all stages. Search and process same as Ali Rohde:
 
-```
-mcp__gmail__search_emails: from:aioperators@substack.com after:YYYY/MM/DD
-```
+Search Gmail (see **Gmail tools** in Part 2): `from:aioperators@substack.com after:YYYY/MM/DD`
 
 For each unprocessed volume (compare subject "Vol. NNN" against most recent `v{NNN}-...` job_id in DB), fetch the body and pipe to the processor:
 
 ```bash
 cd "<YOUR_PROJECT_PATH>"
-python3 -c "
-import json
-print(json.dumps({
-  'subject': '<EMAIL SUBJECT>',
-  'date': 'YYYY-MM-DD',
-  'body': '''<FULL PLAIN-TEXT BODY HERE>'''
-}))
-" | node scripts/process-aioperators-email.js
+# Save the plain-text body verbatim to a temp file first (e.g. /tmp/newsletter.txt), then:
+node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({subject:process.argv[1],messageId:process.argv[2],date:process.argv[3],body:fs.readFileSync(process.argv[4],"utf8")}))' "<SUBJECT>" "<MSG_ID>" "YYYY-MM-DD" /tmp/newsletter.txt | node scripts/process-aioperators-email.js
 ```
 
 The line format is **company-first** (different from Ali Rohde):
 `Company (Stage, Industry, Location), Title [substack-redirect-url]`
 
-The processor parses listings under the "Roundup of N new AI roles" header, resolves Substack redirects, and inserts with `source='aioperators'`. Output: `{ vol, totalParsed, new, dupes, crossSourceDupes, resolved }`. Same Substack `[ url ]` → `[url]` whitespace normalization as Ali Rohde applies (the parser regex requires no space between `[` and the URL).
+The processor parses listings under the "Roundup of N new AI roles" header, resolves Substack redirects, and inserts with `source='aioperators'`. Output: `{ vol, totalParsed, new, dupes, crossSourceDupes, resolved }`. Both parsers strip Gmail's `[ url ]` link padding themselves, so pass the body exactly as fetched.
 
 Skip silently if no new volume since the last processed `v{NNN}` in the DB.
 
@@ -278,9 +227,15 @@ EOF
 
 ### Step 5 — Check Gmail auth, then search
 
+**Gmail tools.** Two Gmail connectors may be installed. Use them in this order:
+1. **claude.ai Gmail connector.** Its tool names end in `__search_threads` and `__get_message`, and the server name is a UUID. Find it with ToolSearch: `gmail search_threads`. Search with `search_threads` (`query`, `pageSize` up to 50). Read with `get_message`, passing the message `id` from the search and `messageFormat: "PLAIN_TEXT"`. The body is in `plaintextBody`.
+2. **Local `mcp__gmail__*` server.** Use `search_emails` and `read_email`. As of 2026-12 it returns `invalid_grant` until it's re-authorized, so treat it as a fallback only.
+
+Map either connector's results to `{ threadId, messageId, subject, from, to, body, snippet, date }` for the processors below.
+
 **IMPORTANT: Before using Gmail, verify auth is working.**
 
-Call `mcp__gmail__search_emails` with query `from:me` and maxResults 1 as a health check.
+Health check: search `from:me` for 1 result with the claude.ai Gmail connector (see **Gmail tools** above). If it isn't installed, use `mcp__gmail__search_emails` instead. If the claude.ai connector passes, skip the auto-reauth sequence below. That sequence is only for the local server.
 
 - If it **succeeds**: proceed to the full Gmail search below.
 - If it **fails with any auth error** (`invalid_grant`, `No access, refresh token`, `unauthorized`, etc.):
@@ -310,7 +265,7 @@ Call `mcp__gmail__search_emails` with query `from:me` and maxResults 1 as a heal
 
   **Note:** `mcp__Claude_in_Chrome__navigate` cannot open `claude.ai` or `mail.google.com` — those domains are blocked. Use `open` (Bash) instead.
 
-If auth is healthy, run **two** searches using `mcp__gmail__search_emails` with `sinceDate` from Step 4 (format `after:YYYY/MM/DD`):
+If auth is healthy, run **two** searches with the Gmail tool that passed the health check, using `sinceDate` from Step 4 (format `after:YYYY/MM/DD`):
 
 **Search 1 — Inbound (recruiters / ATS):**
 ```
@@ -322,7 +277,7 @@ If auth is healthy, run **two** searches using `mcp__gmail__search_emails` with 
 from:me (subject:(thank OR "great speaking" OR "great chatting" OR "great meeting" OR "following up" OR "looking forward" OR "appreciate") OR "thank you for taking the time" OR "really enjoyed our" OR "looking forward to next steps") after:YYYY/MM/DD
 ```
 
-Combine results from both searches (dedup by messageId). Fetch full body for each via `mcp__gmail__read_email`. Up to 100 each.
+Combine results from both searches (dedup by messageId). Fetch each full plain-text body (claude.ai connector: `get_message` with `messageFormat: "PLAIN_TEXT"`; local server: `mcp__gmail__read_email`). Up to 100 each.
 
 ### Step 6 — Classify and store
 

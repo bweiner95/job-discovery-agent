@@ -172,11 +172,16 @@ A missed great opportunity is worse than reviewing one borderline result.
 // afterward.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// LinkedIn search URLs — one per target city. Build each URL on
-// linkedin.com/jobs by entering your keywords + location + "Past week"
-// filter, then copy the full URL with f_TPR=r604800.
+// LinkedIn search URLs — one per target city. LinkedIn's current search
+// page (/jobs/search-results/) ignores `location=`, so set the city with
+// `geoId`: SF Bay Area 90000084, Los Angeles 90000049, NYC Metro 90000070,
+// United States 103644278. For another city, search it on LinkedIn Jobs and
+// copy geoId from the address bar. Keep f_TPR=r604800 (past week). For
+// remote, add a US-wide URL with &f_WT=2. The page ignores that parameter,
+// but the job-hunt run sees it and applies the Remote filter by hand.
 export const LINKEDIN_SEARCH_URLS = [
-  // 'https://www.linkedin.com/jobs/search/?keywords=YOUR+KEYWORDS&location=City%2C+State&f_TPR=r604800',
+  // 'https://www.linkedin.com/jobs/search-results/?keywords=YOUR%20KEYWORDS&geoId=90000084&f_TPR=r604800',
+  // 'https://www.linkedin.com/jobs/search-results/?keywords=YOUR%20KEYWORDS&geoId=103644278&f_WT=2&f_TPR=r604800',
 ];
 
 // Greenhouse company slugs to scrape. Find each at https://boards.greenhouse.io/{slug}

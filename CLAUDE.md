@@ -24,8 +24,15 @@ with their live system copies after any edit:
 
 **After any change to `.claude/scheduled-task/SKILL.md`**, run:
 ```bash
-cp ".claude/scheduled-task/SKILL.md" ~/.claude/scheduled-tasks/daily-job-hunt/SKILL.md
+npm run install-task -- --email <your-gmail-address>
 ```
+Don't `cp` it. The repo copy is generic, with placeholders like
+`<YOUR_PROJECT_PATH>`, and a raw copy leaves the live task unable to find
+the project. `scripts/install-scheduled-task.js` fills the path (always the
+main checkout, even when run from a worktree), name, target roles and email.
+It also backs up the previous live file to `SKILL.md.bak-<date>`. The
+scheduled task runs the **main checkout's** scripts, so script fixes only
+take effect once they're merged to `main`.
 
 **After any change to `.claude/skill/SKILL.md`**, repackage the skill.
 The skill creator path is specific to your Claude installation — find it at:

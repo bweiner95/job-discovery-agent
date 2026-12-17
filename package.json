@@ -14,7 +14,8 @@
     "setup": "node scripts/setup.js",
     "start": "node src/index.js",
     "run-now": "node src/index.js --run-now",
-    "check-updates": "node scripts/check-updates.js"
+    "check-updates": "node scripts/check-updates.js",
+    "install-task": "node scripts/install-scheduled-task.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.36.0",

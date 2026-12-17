@@ -179,8 +179,14 @@ Using the resume and all answers from Step 2, generate a rich, specific profile.
 **Search targets — these get exported as separate constants in the same file (not part of CANDIDATE_PROFILE):**
 
 - **`LINKEDIN_SEARCH_URLS`**: Build one URL per city from Step 2c. Each URL pattern:
-  `https://www.linkedin.com/jobs/search/?keywords=<URL_ENCODED_TITLES_FROM_2b>&location=<URL_ENCODED_CITY>&f_TPR=r604800`
-  Titles should be joined with `+OR+`. The `f_TPR=r604800` is the past-week filter — keep it.
+  `https://www.linkedin.com/jobs/search-results/?keywords=<URL_ENCODED_TITLES_FROM_2b>&geoId=<GEO_ID>&f_TPR=r604800`
+  Titles should be joined with `%20OR%20`. The `f_TPR=r604800` is the past-week filter — keep it.
+  LinkedIn's current search page ignores `location=`, so use `geoId`. Known IDs:
+  SF Bay Area `90000084`, Los Angeles `90000049`, New York City Metro `90000070`,
+  United States `103644278`. For other cities, search the city on LinkedIn Jobs and
+  copy `geoId` from the address bar. If the user is open to remote, add a US-wide URL
+  with `&f_WT=2`. The page ignores that parameter, but the run step sees it and applies
+  the Remote filter by hand.
 
 - **`GREENHOUSE_COMPANIES`, `LEVER_COMPANIES`, `ASHBY_COMPANIES`**: From the user's industries answer in Step 2e, suggest 20–60 company slugs per ATS that match their target industries. Use only well-known companies that actually use each ATS. The user can edit later. Verify slugs exist at `boards.greenhouse.io/{slug}` / `jobs.lever.co/{slug}` / `jobs.ashbyhq.com/{slug}` — but don't actually network-check during setup, just use known-good slugs you're confident in.
 

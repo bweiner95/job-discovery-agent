@@ -88,8 +88,17 @@ function parseListingLine(line) {
   return { company, stage: stageIndustry, location, title, substackUrl };
 }
 
+// Gmail's plain-text rendering (both the claude.ai connector and some MCP
+// servers) pads Substack links as "[ https://… ]". The listing regexes expect
+// "[https://…]", so strip the padding before parsing.
+function normalizeLinkBrackets(body) {
+  return body
+    .replace(/\[\s+(https?:\/\/)/g, '[$1')
+    .replace(/(https?:\/\/[^\s\]]+)\s+\]/g, '$1]');
+}
+
 function parseBody(body) {
-  const lines = body.split(/\r?\n/).map(l => l.trim());
+  const lines = normalizeLinkBrackets(body).split(/\r?\n/).map(l => l.trim());
   const results = [];
   // Trigger: AI Operators always introduces the main roundup with a line
   // like "Roundup of N new AI roles in BizOps, ordered by stage..."
